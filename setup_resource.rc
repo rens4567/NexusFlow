@@ -1,0 +1,7 @@
+#include "resource.h"
+
+IDI_APP_ICON ICON "assets/icon.ico"
+IDR_FONT_NDOT57 RCDATA "assets/fonts/ndot57.ttf"
+#ifdef NEXUS_PAYLOAD_PATH
+IDR_SETUP_PAYLOAD RCDATA NEXUS_PAYLOAD_PATH
+#endif

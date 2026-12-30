@@ -1,0 +1,12 @@
+#pragma once
+#define IDI_APP_ICON 101
+#define IDR_SOUND_1  201
+#define IDR_SOUND_2  202
+#define IDR_SOUND_3  203
+#define IDR_SOUND_4  204
+#define IDR_SOUND_5  205
+#define IDR_SETUP_PAYLOAD 301
+#define IDR_TASKBAR_TAP_DLL 302
+#define IDR_NY_MUSIC 303
+#define IDR_MUTE_SFX 304
+#define IDR_FONT_NDOT57 305

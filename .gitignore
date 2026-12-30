@@ -1,0 +1,25 @@
+# Build & IDE outputs
+build/
+out/
+.vs/
+.vscode/
+CMakeUserPresets.json
+*.exe
+*.dll
+*.lib
+*.exp
+*.obj
+*.res
+*.pdb
+*.ilk
+*.log
+*.bak*
+
+# Android build artifacts & local keystore
+android/build/
+android/debug.keystore
+android/*.apk
+android/*.idsig
+
+# Local helper / temporary scripts
+_fix_strings.py

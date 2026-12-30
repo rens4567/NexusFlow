@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="NexusTheme" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">#FF181818</item>
+        <item name="android:statusBarColor">#FF202020</item>
+        <item name="android:navigationBarColor">#FF141414</item>
+        <item name="android:colorAccent">#FF0078D7</item>
+    </style>
+</resources>

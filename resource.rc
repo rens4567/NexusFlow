@@ -1,0 +1,15 @@
+#include "resource.h"
+
+IDI_APP_ICON ICON "assets/icon.ico"
+IDR_SOUND_1  WAVE "assets/sounds/sound_1.wav"
+IDR_SOUND_2  WAVE "assets/sounds/sound_2.wav"
+IDR_SOUND_3  WAVE "assets/sounds/sound_3.wav"
+IDR_SOUND_4  WAVE "assets/sounds/sound_4.wav"
+IDR_SOUND_5  WAVE "assets/sounds/sound_5.wav"
+IDR_NY_MUSIC RCDATA "assets/sounds/last_christmas.mp3"
+IDR_MUTE_SFX RCDATA "assets/sounds/mute_mic.mp3"
+IDR_FONT_NDOT57 RCDATA "assets/fonts/ndot57.ttf"
+
+#ifdef NEXUS_TAP_DLL_PATH
+IDR_TASKBAR_TAP_DLL RCDATA NEXUS_TAP_DLL_PATH
+#endif
