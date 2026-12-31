@@ -145,8 +145,6 @@ bool IsLightTaskbarTheme() {
     return light;
 }
 
-std::wstring g_cachedTbStyle;
-
 bool ShouldUseLightText(bool forceRefresh = false) {
     const ULONGLONG now = GetTickCount64();
     if (!forceRefresh && g_cachedLightTick != 0 && (now - g_cachedLightTick) < 1000) {
@@ -157,9 +155,7 @@ bool ShouldUseLightText(bool forceRefresh = false) {
     const bool followTheme = (AppGetIntSetting(L"taskbarFollowTheme") != 0);
     std::wstring style = AppGetStringSetting(L"taskbarStyle", L"default");
     for (auto& c : style) c = static_cast<wchar_t>(towlower(c));
-    g_cachedTbStyle = style;
-    if (style == L"nothing" || style == L"docklike" || style == L"tiles" || style == L"bubbles" ||
-        (followTheme && style == L"default" && tid == 10)) {
+    if (style == L"nothing" || (followTheme && style == L"default" && tid == 10)) {
         g_cachedLightText = true;
     } else if (style == L"theme" && pal.hasCustomThemeTint) {
         g_cachedLightText = pal.dark;
@@ -929,35 +925,16 @@ void UpdateWidgetPositionAndRender(bool forceRepaint) {
 
             {
                 // Alpha >= 1/255 across the pill keeps mouse hover/click/tooltip solid over transparent gaps
-                const bool isTiles = (g_cachedTbStyle == L"tiles");
-                const bool isBubbles = (g_cachedTbStyle == L"bubbles");
                 D2D1_RECT_F pill = D2D1::RectF(1.0f, 4.0f, dipW - 1.0f, dipH - 4.0f);
                 ComPtr<ID2D1SolidColorBrush> hovBr, rimBr;
-                if (isTiles || isBubbles) {
-                    const float rad = isTiles ? 10.0f : std::max(14.0f, (dipH - 8.0f) * 0.5f);
-                    const float bgA = g_hover ? 0.96f : 0.90f;
-                    g_dcRt->CreateSolidColorBrush(
-                        isTiles ? D2D1::ColorF(0.125f, 0.118f, 0.149f, bgA)
-                                : D2D1::ColorF(0.110f, 0.118f, 0.145f, bgA), &hovBr);
-                    if (hovBr) g_dcRt->FillRoundedRectangle(D2D1::RoundedRect(pill, rad, rad), hovBr.Get());
-                    const float rimA = g_hover ? 0.42f : 0.22f;
-                    if (accId > 0) {
-                        g_dcRt->CreateSolidColorBrush(D2D1::ColorF(accCol.r, accCol.g, accCol.b, rimA), &rimBr);
-                    } else {
-                        g_dcRt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, rimA), &rimBr);
-                    }
-                    if (rimBr) g_dcRt->DrawRoundedRectangle(D2D1::RoundedRect(pill, rad, rad), rimBr.Get(), g_hover ? 1.15f : 0.95f);
-                } else {
-                    const float rad = (g_cachedTbStyle == L"docklike") ? 8.0f : 6.0f;
-                    const float bgA = g_hover ? (lightText ? 0.13f : 0.09f) : ((tid == 10) ? 0.16f : 0.005f);
-                    const float cVal = (tid == 10 && !g_hover) ? 0.05f : (lightText ? 1.0f : 0.0f);
-                    g_dcRt->CreateSolidColorBrush(D2D1::ColorF(cVal, cVal, cVal, bgA), &hovBr);
-                    if (hovBr) g_dcRt->FillRoundedRectangle(D2D1::RoundedRect(pill, rad, rad), hovBr.Get());
-                    if (g_hover || (accId > 0) || (tid == 10)) {
-                        const float rimA = g_hover ? 0.62f : (tid == 10 ? 0.34f : 0.24f);
-                        g_dcRt->CreateSolidColorBrush(D2D1::ColorF(accCol.r, accCol.g, accCol.b, rimA), &rimBr);
-                        if (rimBr) g_dcRt->DrawRoundedRectangle(D2D1::RoundedRect(pill, rad, rad), rimBr.Get(), g_hover ? 1.1f : 0.85f);
-                    }
+                const float bgA = g_hover ? (lightText ? 0.13f : 0.09f) : ((tid == 10) ? 0.16f : 0.005f);
+                const float cVal = (tid == 10 && !g_hover) ? 0.05f : (lightText ? 1.0f : 0.0f);
+                g_dcRt->CreateSolidColorBrush(D2D1::ColorF(cVal, cVal, cVal, bgA), &hovBr);
+                if (hovBr) g_dcRt->FillRoundedRectangle(D2D1::RoundedRect(pill, 6.0f, 6.0f), hovBr.Get());
+                if (g_hover || (accId > 0) || (tid == 10)) {
+                    const float rimA = g_hover ? 0.62f : (tid == 10 ? 0.34f : 0.24f);
+                    g_dcRt->CreateSolidColorBrush(D2D1::ColorF(accCol.r, accCol.g, accCol.b, rimA), &rimBr);
+                    if (rimBr) g_dcRt->DrawRoundedRectangle(D2D1::RoundedRect(pill, 6.0f, 6.0f), rimBr.Get(), g_hover ? 1.1f : 0.85f);
                 }
             }
 

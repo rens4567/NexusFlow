@@ -1,16 +1,36 @@
 package com.nexusflow.companion;
 
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.database.Cursor;
 import android.net.DhcpInfo;
+import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -21,11 +41,15 @@ import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 
 import android.content.ComponentName;
 import android.provider.Settings;
@@ -55,6 +79,28 @@ public final class BridgeCore {
     private static final String KEY_FILTER_ENABLED = "notif_filter_enabled";
     private static final String KEY_ALLOWED_PKGS = "notif_allowed_pkgs";
     private static final String KEY_THEME_ID = "app_theme_id";
+    private static final String KEY_AUTO_CLIP = "auto_clip_pc";
+
+    private static final class PendingUpload {
+        final String id;
+        final Uri uri;
+        final String fileName;
+        final long size;
+        PendingUpload(String id, Uri uri, String fileName, long size) {
+            this.id = id;
+            this.uri = uri;
+            this.fileName = fileName;
+            this.size = size;
+        }
+    }
+
+    private static final Map<String, PendingUpload> sPendingUploads = new HashMap<>();
+    private static final AtomicLong sXferSeq = new AtomicLong(1);
+    private static volatile String sLastPcText = "";
+    private static volatile String sTransferStatus = "Готов к обмену текстом и файлами без сжатия";
+    private static volatile Uri sLastReceivedFileUri = null;
+    private static volatile String sLastReceivedFileName = "";
+    private static volatile String sLastClipSent = "";
 
     public static final int PHONE_UDP_PORT = 47891;
     public static final int PC_UDP_PORT = 47892;
@@ -186,6 +232,378 @@ public final class BridgeCore {
     public static void setThemeId(Context ctx, int themeId) {
         SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         sp.edit().putInt(KEY_THEME_ID, themeId).apply();
+    }
+
+    public static boolean isAutoClipEnabled(Context ctx) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return sp.getBoolean(KEY_AUTO_CLIP, false);
+    }
+
+    public static void setAutoClipEnabled(Context ctx, boolean enabled) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        sp.edit().putBoolean(KEY_AUTO_CLIP, enabled).apply();
+    }
+
+    public static String getLastPcText() { return sLastPcText; }
+    public static String getLastTransferStatus() { return sTransferStatus; }
+    public static Uri getLastReceivedFileUri() { return sLastReceivedFileUri; }
+    public static String getLastReceivedFileName() { return sLastReceivedFileName; }
+
+    public static void copyToClipboard(Context ctx, String text) {
+        if (text == null || text.isEmpty()) return;
+        sMainHandler.post(() -> {
+            try {
+                ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    sLastClipSent = text;
+                    cm.setPrimaryClip(ClipData.newPlainText("NexusFlow", text));
+                }
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    public static void checkAutoClipboardToPc(Context ctx) {
+        if (!isAutoClipEnabled(ctx) || !isPaired(ctx)) return;
+        try {
+            ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null || !cm.hasPrimaryClip()) return;
+            ClipData clip = cm.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return;
+            CharSequence cs = clip.getItemAt(0).coerceToText(ctx);
+            if (cs == null) return;
+            String txt = cs.toString();
+            if (txt.isEmpty() || txt.equals(sLastClipSent) || txt.equals(sLastPcText)) return;
+            sLastClipSent = txt;
+            sendTextToPc(ctx, txt, null);
+        } catch (Throwable ignored) {}
+    }
+
+    public static void sendTextToPc(Context ctx, String text, PowerCallback cb) {
+        if (text == null || text.isEmpty()) {
+            if (cb != null) sMainHandler.post(() -> cb.onResult(false, "Пустой текст"));
+            return;
+        }
+        if (!isPaired(ctx)) {
+            if (cb != null) sMainHandler.post(() -> cb.onResult(false, "Сначала привяжите ПК по коду"));
+            return;
+        }
+        final Context appCtx = ctx.getApplicationContext();
+        sLastClipSent = text;
+        new Thread(() -> {
+            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String pcIp = sp.getString(KEY_PC_IP, "");
+            int pcPort = sp.getInt(KEY_PC_PORT, 47890);
+            String token = sp.getString(KEY_TOKEN, "");
+            if (pcIp.isEmpty() || token.isEmpty()) {
+                if (cb != null) sMainHandler.post(() -> cb.onResult(false, "ПК не привязан"));
+                return;
+            }
+            byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+            sTransferStatus = "Отправка текста (" + text.length() + " симв.)…";
+            notifyListeners();
+            try (Socket s = new Socket()) {
+                s.connect(new InetSocketAddress(pcIp, pcPort), 3500);
+                s.setTcpNoDelay(true);
+                s.setSendBufferSize(524288);
+                s.setSoTimeout(30000);
+                OutputStream os = new BufferedOutputStream(s.getOutputStream(), 65536);
+                String hdr = "XFER_PUT|" + token + "|TEXT|" + bytes.length + "|1|Текст с телефона\n";
+                os.write(hdr.getBytes(StandardCharsets.UTF_8));
+                int off = 0;
+                while (off < bytes.length) {
+                    int chunk = Math.min(bytes.length - off, 65536);
+                    os.write(bytes, off, chunk);
+                    off += chunk;
+                }
+                os.flush();
+                BufferedReader br = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+                String resp = br.readLine();
+                boolean ok = resp != null && resp.startsWith("XFER_OK");
+                sTransferStatus = ok
+                    ? ("Текст отправлен на Остров ПК (" + text.length() + " симв.) ✓")
+                    : "Ошибка отправки текста";
+                notifyListeners();
+                if (cb != null) sMainHandler.post(() -> cb.onResult(ok, sTransferStatus));
+            } catch (Throwable t) {
+                sTransferStatus = "ПК недоступен в Wi-Fi";
+                notifyListeners();
+                if (cb != null) sMainHandler.post(() -> cb.onResult(false, sTransferStatus));
+            }
+        }, "NF-PutText").start();
+    }
+
+    private static String sanitizeFileName(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return "file_from_phone.bin";
+        String clean = raw.replaceAll("[\\\\/:*?\"<>|\\r\\n]", "_").trim();
+        while (clean.startsWith(".")) clean = clean.substring(1);
+        return clean.isEmpty() ? "file_from_phone.bin" : clean;
+    }
+
+    private static String formatBytes(long bytes) {
+        if (bytes < 1024L) return bytes + " Б";
+        if (bytes < 1024L * 1024L) return String.format(Locale.US, "%.1f КБ", bytes / 1024.0);
+        if (bytes < 1024L * 1024L * 1024L) return String.format(Locale.US, "%.1f МБ", bytes / 1048576.0);
+        return String.format(Locale.US, "%.2f ГБ", bytes / 1073741824.0);
+    }
+
+    public static void offerFileToPc(Context ctx, Uri uri, PowerCallback cb) {
+        if (uri == null) return;
+        if (!isPaired(ctx)) {
+            if (cb != null) sMainHandler.post(() -> cb.onResult(false, "Сначала привяжите ПК"));
+            return;
+        }
+        final Context appCtx = ctx.getApplicationContext();
+        new Thread(() -> {
+            String name = "file.bin";
+            long size = -1L;
+            try (Cursor c = appCtx.getContentResolver().query(uri, null, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    int ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                    int si = c.getColumnIndex(OpenableColumns.SIZE);
+                    if (ni >= 0 && c.getString(ni) != null) name = c.getString(ni);
+                    if (si >= 0 && !c.isNull(si)) size = c.getLong(si);
+                }
+            } catch (Throwable ignored) {}
+            name = sanitizeFileName(name);
+            if (size < 0) {
+                try (InputStream is = appCtx.getContentResolver().openInputStream(uri)) {
+                    if (is != null) {
+                        byte[] tmp = new byte[65536];
+                        long sum = 0;
+                        int r;
+                        while ((r = is.read(tmp)) > 0) sum += r;
+                        size = sum;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (size < 0) {
+                sTransferStatus = "Не удалось открыть файл";
+                notifyListeners();
+                if (cb != null) sMainHandler.post(() -> cb.onResult(false, sTransferStatus));
+                return;
+            }
+            String xid = "af_" + sXferSeq.getAndIncrement() + "_" + System.currentTimeMillis();
+            PendingUpload up = new PendingUpload(xid, uri, name, size);
+            synchronized (sPendingUploads) {
+                sPendingUploads.put(xid, up);
+            }
+            enqueueRawLine("XFER_OFFER|" + xid + "|" + size + "|" + name);
+            sTransferStatus = "Ожидание приёма на ПК: " + name + " (" + formatBytes(size) + ")";
+            notifyListeners();
+            if (cb != null) sMainHandler.post(() -> cb.onResult(true, sTransferStatus));
+        }, "NF-OfferFile").start();
+    }
+
+    private static void startUploadWorker(Context ctx, PendingUpload up) {
+        final Context appCtx = ctx.getApplicationContext();
+        new Thread(() -> {
+            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String pcIp = sp.getString(KEY_PC_IP, "");
+            int pcPort = sp.getInt(KEY_PC_PORT, 47890);
+            String token = sp.getString(KEY_TOKEN, "");
+            if (pcIp.isEmpty() || token.isEmpty()) return;
+
+            long t0 = System.currentTimeMillis();
+            long sent = 0L;
+            try (Socket s = new Socket();
+                 InputStream in = appCtx.getContentResolver().openInputStream(up.uri)) {
+                if (in == null) throw new java.io.IOException("openInputStream null");
+                s.connect(new InetSocketAddress(pcIp, pcPort), 4000);
+                s.setTcpNoDelay(true);
+                s.setSendBufferSize(1048576);
+                s.setSoTimeout(30000);
+
+                OutputStream out = new BufferedOutputStream(s.getOutputStream(), 262144);
+                String hdr = "XFER_PUT|" + token + "|FILE|" + up.size + "|" + up.id + "|" + up.fileName + "\n";
+                out.write(hdr.getBytes(StandardCharsets.UTF_8));
+
+                byte[] buf = new byte[262144]; // 256 KB wire-speed raw stream (zero compression)
+                long lastUi = t0;
+                int r;
+                while (sent < up.size && (r = in.read(buf, 0, (int) Math.min(buf.length, up.size - sent))) > 0) {
+                    out.write(buf, 0, r);
+                    sent += r;
+                    long now = System.currentTimeMillis();
+                    if (now - lastUi >= 200L) {
+                        lastUi = now;
+                        int pct = up.size > 0 ? (int) ((sent * 100L) / up.size) : 100;
+                        double sec = Math.max(0.001, (now - t0) / 1000.0);
+                        sTransferStatus = String.format(Locale.US, "Отправка %s: %d%% (%.1f МБ/с)",
+                            up.fileName, pct, (sent / 1048576.0) / sec);
+                        notifyListeners();
+                    }
+                }
+                out.flush();
+                BufferedReader br = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+                String resp = br.readLine();
+                boolean ok = (sent == up.size) && resp != null && resp.startsWith("XFER_OK");
+                double sec = Math.max(0.001, (System.currentTimeMillis() - t0) / 1000.0);
+                sTransferStatus = ok
+                    ? String.format(Locale.US, "Отправлен: %s (%s · %.1f МБ/с) ✓",
+                        up.fileName, formatBytes(sent), (sent / 1048576.0) / sec)
+                    : ("Ошибка передачи: " + up.fileName);
+            } catch (Throwable t) {
+                sTransferStatus = "Ошибка отправки: " + up.fileName;
+            }
+            notifyListeners();
+        }, "NF-PutFile").start();
+    }
+
+    private static void startDownloadFromPc(Context ctx, String xid, String kind, long expectedSize, String rawName) {
+        final Context appCtx = ctx.getApplicationContext();
+        final String safeName = sanitizeFileName(rawName);
+        new Thread(() -> {
+            SharedPreferences sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String pcIp = sp.getString(KEY_PC_IP, "");
+            int pcPort = sp.getInt(KEY_PC_PORT, 47890);
+            String token = sp.getString(KEY_TOKEN, "");
+            if (pcIp.isEmpty() || token.isEmpty()) return;
+
+            try (Socket s = new Socket()) {
+                s.connect(new InetSocketAddress(pcIp, pcPort), 4000);
+                s.setTcpNoDelay(true);
+                s.setReceiveBufferSize(1048576);
+                s.setSoTimeout(30000);
+
+                OutputStream os = s.getOutputStream();
+                os.write(("XFER_GET|" + token + "|" + xid + "\n").getBytes(StandardCharsets.UTF_8));
+                os.flush();
+
+                InputStream rawIn = new BufferedInputStream(s.getInputStream(), 262144);
+                ByteArrayOutputStream hdrBuf = new ByteArrayOutputStream();
+                int ch;
+                while ((ch = rawIn.read()) != -1) {
+                    if (ch == '\n') break;
+                    hdrBuf.write(ch);
+                    if (hdrBuf.size() > 512) break;
+                }
+                String hdrLine = hdrBuf.toString(StandardCharsets.UTF_8.name()).trim();
+                if (!hdrLine.startsWith("OK|")) return;
+                long byteLen = parseIntLong(hdrLine.substring(3), expectedSize);
+
+                if ("TEXT".equals(kind)) {
+                    ByteArrayOutputStream txtOut = new ByteArrayOutputStream((int) Math.min(byteLen, 1048576L));
+                    byte[] buf = new byte[65536];
+                    long got = 0;
+                    while (got < byteLen) {
+                        int want = (int) Math.min(buf.length, byteLen - got);
+                        int r = rawIn.read(buf, 0, want);
+                        if (r <= 0) break;
+                        txtOut.write(buf, 0, r);
+                        got += r;
+                    }
+                    String text = new String(txtOut.toByteArray(), StandardCharsets.UTF_8);
+                    sLastPcText = text;
+                    sTransferStatus = "Получен текст с ПК (" + text.length() + " симв.) ✓";
+                    copyToClipboard(appCtx, text);
+                    postLocalNotify(appCtx, "Текст с ПК (" + text.length() + " симв.)", text, null);
+                    notifyListeners();
+                    return;
+                }
+
+                // FILE: save raw uncompressed bytes to Downloads/NexusFlow
+                long t0 = System.currentTimeMillis();
+                long got = 0;
+                Uri savedUri = null;
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentValues cv = new ContentValues();
+                    cv.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                    cv.put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream");
+                    cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/NexusFlow");
+                    cv.put(MediaStore.Downloads.IS_PENDING, 1);
+                    ContentResolver cr = appCtx.getContentResolver();
+                    savedUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                    if (savedUri != null) {
+                        try (OutputStream fout = cr.openOutputStream(savedUri)) {
+                            if (fout == null) throw new java.io.IOException("openOutputStream null");
+                            byte[] buf = new byte[262144];
+                            long lastUi = t0;
+                            while (got < byteLen) {
+                                int want = (int) Math.min(buf.length, byteLen - got);
+                                int r = rawIn.read(buf, 0, want);
+                                if (r <= 0) break;
+                                fout.write(buf, 0, r);
+                                got += r;
+                                long now = System.currentTimeMillis();
+                                if (now - lastUi >= 200L) {
+                                    lastUi = now;
+                                    int pct = byteLen > 0 ? (int) ((got * 100L) / byteLen) : 100;
+                                    double sec = Math.max(0.001, (now - t0) / 1000.0);
+                                    sTransferStatus = String.format(Locale.US, "Приём %s: %d%% (%.1f МБ/с)",
+                                        safeName, pct, (got / 1048576.0) / sec);
+                                    notifyListeners();
+                                }
+                            }
+                            fout.flush();
+                        }
+                        ContentValues doneCv = new ContentValues();
+                        doneCv.put(MediaStore.Downloads.IS_PENDING, 0);
+                        cr.update(savedUri, doneCv, null, null);
+                    }
+                } else {
+                    File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "NexusFlow");
+                    if (!dir.exists()) dir.mkdirs();
+                    File outFile = new File(dir, safeName);
+                    try (FileOutputStream fout = new FileOutputStream(outFile)) {
+                        byte[] buf = new byte[262144];
+                        while (got < byteLen) {
+                            int want = (int) Math.min(buf.length, byteLen - got);
+                            int r = rawIn.read(buf, 0, want);
+                            if (r <= 0) break;
+                            fout.write(buf, 0, r);
+                            got += r;
+                        }
+                        fout.flush();
+                    }
+                    savedUri = Uri.fromFile(outFile);
+                }
+                double sec = Math.max(0.001, (System.currentTimeMillis() - t0) / 1000.0);
+                boolean ok = (got == byteLen && savedUri != null);
+                if (ok) {
+                    sLastReceivedFileUri = savedUri;
+                    sLastReceivedFileName = safeName;
+                    sTransferStatus = String.format(Locale.US, "Принят с ПК: %s (%s · %.1f МБ/с) ✓",
+                        safeName, formatBytes(got), (got / 1048576.0) / sec);
+                    postLocalNotify(appCtx, "Файл с ПК принят без сжатия", safeName + " (" + formatBytes(got) + ")", savedUri);
+                } else {
+                    sTransferStatus = "Ошибка приёма файла: " + safeName;
+                }
+                notifyListeners();
+            } catch (Throwable t) {
+                sTransferStatus = "Ошибка загрузки с ПК";
+                notifyListeners();
+            }
+        }, "NF-GetXfer").start();
+    }
+
+    private static long parseIntLong(String s, long def) {
+        try { return Long.parseLong(s.trim()); } catch (Throwable ignored) { return def; }
+    }
+
+    private static void postLocalNotify(Context ctx, String title, String body, Uri fileUri) {
+        try {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            String chId = "nexusflow_xfer";
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(chId, "Передача с ПК", NotificationManager.IMPORTANCE_HIGH);
+                nm.createNotificationChannel(ch);
+            }
+            Intent clickIntent = (fileUri != null)
+                ? new Intent(Intent.ACTION_VIEW).setData(fileUri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK)
+                : new Intent(ctx, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+            PendingIntent pi = PendingIntent.getActivity(ctx, (int) (System.currentTimeMillis() & 0x7FFF), clickIntent, flags);
+            android.app.Notification.Builder nb = (Build.VERSION.SDK_INT >= 26)
+                ? new android.app.Notification.Builder(ctx, chId)
+                : new android.app.Notification.Builder(ctx);
+            nb.setSmallIcon(R.drawable.ic_nexus_notif)
+              .setContentTitle(title)
+              .setContentText(body.length() > 140 ? body.substring(0, 140) + "…" : body)
+              .setAutoCancel(true)
+              .setContentIntent(pi);
+            nm.notify((int) (System.currentTimeMillis() & 0x7FFFFFFF), nb.build());
+        } catch (Throwable ignored) {}
     }
 
     public static boolean isPackageAllowed(Context ctx, String pkg) {
@@ -574,6 +992,29 @@ public final class BridgeCore {
                                 RemoteActionHandler h = sRemoteActionHandler;
                                 if (h != null && mp.length >= 2) {
                                     h.onMarkRead(mp[1]);
+                                }
+                            } else if (line.startsWith("XFER_ACCEPT|")) {
+                                String xid = line.substring("XFER_ACCEPT|".length()).trim();
+                                PendingUpload up;
+                                synchronized (sPendingUploads) {
+                                    up = sPendingUploads.remove(xid);
+                                }
+                                if (up != null) startUploadWorker(ctx, up);
+                            } else if (line.startsWith("XFER_REJECT|")) {
+                                String xid = line.substring("XFER_REJECT|".length()).trim();
+                                PendingUpload up;
+                                synchronized (sPendingUploads) {
+                                    up = sPendingUploads.remove(xid);
+                                }
+                                if (up != null) {
+                                    sTransferStatus = "Отклонено на ПК: " + up.fileName;
+                                    notifyListeners();
+                                }
+                            } else if (line.startsWith("XFER_READY|")) {
+                                String[] xp = line.split("\\|", 5);
+                                if (xp.length >= 5) {
+                                    long sz = parseIntLong(xp[3], 0L);
+                                    startDownloadFromPc(ctx, xp[1].trim(), xp[2].trim(), sz, xp[4]);
                                 }
                             }
                         }

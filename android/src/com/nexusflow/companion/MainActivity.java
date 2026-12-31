@@ -3,6 +3,8 @@ package com.nexusflow.companion;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -25,6 +27,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.text.Editable;
+import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -134,6 +137,18 @@ public class MainActivity extends Activity implements BridgeCore.StatusListener 
     private TextView shutdownBtn;
     private TextView sleepBtn;
 
+    private static final int REQ_PICK_FILES = 201;
+    private TextView xferTitleView;
+    private TextView xferStatusView;
+    private EditText xferInput;
+    private TextView sendTextBtn;
+    private TextView pasteSendBtn;
+    private TextView pickFileBtn;
+    private Switch autoClipSwitch;
+    private TextView pcTextPreviewView;
+    private TextView copyPcTextBtn;
+    private TextView openPcFileBtn;
+
     private final List<LinearLayout> glassCards = new ArrayList<>();
     private LinearLayout permCardRef;
     private final List<TextView> secondaryButtons = new ArrayList<>();
@@ -170,6 +185,71 @@ public class MainActivity extends Activity implements BridgeCore.StatusListener 
         setContentView(buildGlassUi());
         applyTheme(curTheme.id, false);
         refreshUi();
+        handleIncomingShareIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingShareIntent(intent);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            BridgeCore.checkAutoClipboardToPc(this);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_FILES && resultCode == RESULT_OK && data != null) {
+            int count = 0;
+            ClipData cd = data.getClipData();
+            if (cd != null && cd.getItemCount() > 0) {
+                for (int i = 0; i < cd.getItemCount(); i++) {
+                    Uri u = cd.getItemAt(i).getUri();
+                    if (u != null) {
+                        BridgeCore.offerFileToPc(this, u, null);
+                        count++;
+                    }
+                }
+            } else if (data.getData() != null) {
+                BridgeCore.offerFileToPc(this, data.getData(), null);
+                count = 1;
+            }
+            if (count > 0) {
+                Toast.makeText(this, "Отправлено предложение на ПК (" + count + " файл.) — примите в приложении ПК", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    private void handleIncomingShareIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (Intent.ACTION_SEND.equals(action)) {
+            Uri stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (stream != null) {
+                BridgeCore.offerFileToPc(this, stream, (ok, msg) -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+                return;
+            }
+            String txt = intent.getStringExtra(Intent.EXTRA_TEXT);
+            if (txt != null && !txt.isEmpty()) {
+                if (xferInput != null) xferInput.setText(txt);
+                BridgeCore.sendTextToPc(this, txt, (ok, msg) -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
+            }
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (list != null && !list.isEmpty()) {
+                for (Uri u : list) {
+                    if (u != null) BridgeCore.offerFileToPc(this, u, null);
+                }
+                Toast.makeText(this, "Файлы (" + list.size() + ") отправлены на приём ПК", Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     @Override
@@ -359,6 +439,130 @@ public class MainActivity extends Activity implements BridgeCore.StatusListener 
         });
         codeCard.addView(refreshCodeBtn);
         col.addView(codeCard, cardLp());
+
+        // Card 1B: Fast Text & Uncompressed File Transfer (Phone <-> PC)
+        LinearLayout xferCard = makeGlassCard();
+        xferTitleView = new TextView(this);
+        xferTitleView.setText("Обмен с ПК · текст и файлы без сжатия");
+        xferTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        xferTitleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        xferCard.addView(xferTitleView);
+
+        autoClipSwitch = new Switch(this);
+        autoClipSwitch.setText("Авто-отправка буфера обмена при открытии");
+        autoClipSwitch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        autoClipSwitch.setChecked(BridgeCore.isAutoClipEnabled(this));
+        autoClipSwitch.setPadding(0, dp(8), 0, dp(8));
+        autoClipSwitch.setOnCheckedChangeListener((btn, isChecked) -> BridgeCore.setAutoClipEnabled(this, isChecked));
+        xferCard.addView(autoClipSwitch);
+
+        xferInput = new EditText(this);
+        xferInput.setHint("Вставьте или введите большой текст для Острова ПК…");
+        xferInput.setMinLines(2);
+        xferInput.setMaxLines(5);
+        xferInput.setGravity(Gravity.TOP | Gravity.START);
+        xferInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        xferInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        xferInput.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams xiLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        xiLp.bottomMargin = dp(8);
+        xferCard.addView(xferInput, xiLp);
+
+        LinearLayout txtBtnRow = new LinearLayout(this);
+        txtBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        sendTextBtn = makePrimaryButton("Отправить текст");
+        sendTextBtn.setOnClickListener(v -> {
+            String t = xferInput.getText() == null ? "" : xferInput.getText().toString();
+            if (t.trim().isEmpty()) {
+                Toast.makeText(this, "Введите текст или нажмите «Буфер → ПК»", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            BridgeCore.sendTextToPc(this, t, (ok, msg) -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
+        });
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f);
+        stLp.rightMargin = dp(6);
+        txtBtnRow.addView(sendTextBtn, stLp);
+
+        pasteSendBtn = makeSecondaryButton("Буфер → ПК");
+        pasteSendBtn.setOnClickListener(v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            String clipTxt = null;
+            if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null && cm.getPrimaryClip().getItemCount() > 0) {
+                CharSequence cs = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+                if (cs != null) clipTxt = cs.toString();
+            }
+            if (clipTxt == null || clipTxt.isEmpty()) {
+                Toast.makeText(this, "Буфер обмена телефона пуст", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            xferInput.setText(clipTxt);
+            BridgeCore.sendTextToPc(this, clipTxt, (ok, msg) -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
+        });
+        LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f);
+        psLp.leftMargin = dp(6);
+        txtBtnRow.addView(pasteSendBtn, psLp);
+        xferCard.addView(txtBtnRow);
+
+        pickFileBtn = makeSecondaryButton("Выбрать файл для отправки на ПК (без сжатия)");
+        LinearLayout.LayoutParams pfLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pfLp.topMargin = dp(8);
+        pickFileBtn.setOnClickListener(v -> {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            pick.setType("*/*");
+            pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            startActivityForResult(pick, REQ_PICK_FILES);
+        });
+        xferCard.addView(pickFileBtn, pfLp);
+
+        xferStatusView = new TextView(this);
+        xferStatusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        xferStatusView.setPadding(0, dp(10), 0, dp(6));
+        xferCard.addView(xferStatusView);
+
+        pcTextPreviewView = new TextView(this);
+        pcTextPreviewView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        pcTextPreviewView.setPadding(0, dp(4), 0, dp(8));
+        xferCard.addView(pcTextPreviewView);
+
+        LinearLayout rxBtnRow = new LinearLayout(this);
+        rxBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        copyPcTextBtn = makeSecondaryButton("Копировать с ПК");
+        copyPcTextBtn.setOnClickListener(v -> {
+            String t = BridgeCore.getLastPcText();
+            if (t == null || t.isEmpty()) {
+                Toast.makeText(this, "Пока нет текста с ПК", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            BridgeCore.copyToClipboard(this, t);
+            Toast.makeText(this, "Скопировано (" + t.length() + " симв.) ✓", Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams cpLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f);
+        cpLp.rightMargin = dp(6);
+        rxBtnRow.addView(copyPcTextBtn, cpLp);
+
+        openPcFileBtn = makeSecondaryButton("Открыть файл");
+        openPcFileBtn.setOnClickListener(v -> {
+            Uri u = BridgeCore.getLastReceivedFileUri();
+            if (u == null) {
+                Toast.makeText(this, "Пока нет принятых файлов с ПК", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            try {
+                Intent view = new Intent(Intent.ACTION_VIEW).setData(u)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(view);
+            } catch (Throwable err) {
+                Toast.makeText(this, "Файл сохранён в Загрузки/NexusFlow", Toast.LENGTH_LONG).show();
+            }
+        });
+        LinearLayout.LayoutParams opLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f);
+        opLp.leftMargin = dp(6);
+        rxBtnRow.addView(openPcFileBtn, opLp);
+        xferCard.addView(rxBtnRow);
+        col.addView(xferCard, cardLp());
 
         // Card 2: Permissions & Test
         LinearLayout permCard = makeGlassCard();
@@ -597,6 +801,19 @@ public class MainActivity extends Activity implements BridgeCore.StatusListener 
         filterSummaryText.setTextColor(curTheme.muted);
         powerTitleView.setTextColor(curTheme.text);
         powerInfoText.setTextColor(curTheme.muted);
+        if (xferTitleView != null) xferTitleView.setTextColor(curTheme.text);
+        if (xferStatusView != null) xferStatusView.setTextColor(curTheme.muted);
+        if (pcTextPreviewView != null) pcTextPreviewView.setTextColor(curTheme.text);
+        if (autoClipSwitch != null) autoClipSwitch.setTextColor(curTheme.muted);
+        if (xferInput != null) {
+            xferInput.setTextColor(curTheme.text);
+            xferInput.setHintTextColor(curTheme.muted);
+            GradientDrawable igd = new GradientDrawable();
+            igd.setColor(curTheme.row);
+            igd.setCornerRadius(dp(12));
+            igd.setStroke(dp(1), curTheme.border);
+            xferInput.setBackground(igd);
+        }
 
         for (LinearLayout card : glassCards) {
             GradientDrawable gd = new GradientDrawable();
@@ -607,6 +824,7 @@ public class MainActivity extends Activity implements BridgeCore.StatusListener 
         }
 
         styleButton(notifBtn, curTheme.accent, curTheme.accentText, curTheme.accent);
+        if (sendTextBtn != null) styleButton(sendTextBtn, curTheme.accent, curTheme.accentText, curTheme.accent);
         for (TextView btn : secondaryButtons) {
             styleButton(btn, curTheme.panel2, curTheme.text, curTheme.border);
         }
@@ -689,6 +907,27 @@ public class MainActivity extends Activity implements BridgeCore.StatusListener 
         wakeBtn.setAlpha(!mac.isEmpty() ? 1.0f : 0.45f);
         shutdownBtn.setAlpha(paired ? 1.0f : 0.45f);
         sleepBtn.setAlpha(paired ? 1.0f : 0.45f);
+
+        if (xferStatusView != null) {
+            xferStatusView.setText(BridgeCore.getLastTransferStatus());
+        }
+        if (pcTextPreviewView != null) {
+            String pt = BridgeCore.getLastPcText();
+            if (pt == null || pt.isEmpty()) {
+                pcTextPreviewView.setText("Текст с ПК: пока нет входящих сообщений");
+                pcTextPreviewView.setTextColor(curTheme.muted);
+            } else {
+                String single = pt.replace('\n', ' ').replace('\r', ' ');
+                if (single.length() > 110) single = single.substring(0, 109) + "…";
+                pcTextPreviewView.setText("Текст с ПК (" + pt.length() + " симв.): " + single);
+                pcTextPreviewView.setTextColor(curTheme.text);
+            }
+        }
+        if (copyPcTextBtn != null) copyPcTextBtn.setAlpha(!BridgeCore.getLastPcText().isEmpty() ? 1.0f : 0.45f);
+        if (openPcFileBtn != null) openPcFileBtn.setAlpha(BridgeCore.getLastReceivedFileUri() != null ? 1.0f : 0.45f);
+        if (sendTextBtn != null) sendTextBtn.setAlpha(paired ? 1.0f : 0.45f);
+        if (pasteSendBtn != null) pasteSendBtn.setAlpha(paired ? 1.0f : 0.45f);
+        if (pickFileBtn != null) pickFileBtn.setAlpha(paired ? 1.0f : 0.45f);
     }
 
     private void confirmPowerCommand(String cmd, String title) {

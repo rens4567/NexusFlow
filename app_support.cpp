@@ -126,8 +126,10 @@ static const std::unordered_map<std::wstring, std::wstring>& Defaults() {
         {L"nyGreetingOnStart", L"1"}, {L"nyMusicOnStart", L"1"},
         {L"stretchCompMode", L"0"},
         {L"phoneBridgeEnabled", L"1"}, {L"phoneRemotePower", L"1"},
+        {L"phoneAutoAcceptFiles", L"0"}, {L"phoneReceiveDir", L""},
         {L"phonePairCode", L""}, {L"phonePairToken", L""}, {L"phoneDeviceName", L""},
         {L"islandSkin", L"0"}, {L"islandAccent", L"0"}, {L"islandFollowTheme", L"1"},
+        {L"islandBrowserLine", L"1"},
         {L"altTabAccentColor", L"theme"}, {L"weatherCityChosen", L"0"},
         {L"syncWindowsTheme", L"0"}, {L"uiFont", L"Segoe UI"},
         {L"uiFontSize", L"14"}, {L"selectionColor", L"0 120 215"}

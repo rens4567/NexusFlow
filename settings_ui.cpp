@@ -62,9 +62,215 @@ struct SettingsWindowState {
     bool animTimerOn = false;
     ULONGLONG lastTickMs = 0;
     NexusUI ui;
+    NexusSettingsData lastNotifiedData{};
+    bool hasLastNotified = false;
 };
 
 SettingsWindowState g_state;
+
+std::wstring BoolLbl(bool v) { return v ? L"Вкл" : L"Выкл"; }
+
+bool DescribeChangedSetting(const NexusSettingsData& a, const NexusSettingsData& b,
+                            std::wstring& outLabel, std::wstring& outVal) {
+    if (a.themeId != b.themeId) { outLabel = L"Тема интерфейса"; outVal = NexusTheme::GetTheme(b.themeId).name; return true; }
+    if (a.uiFontMode != b.uiFontMode) { outLabel = L"Шрифт интерфейса"; outVal = NexusTheme::FontModeLabel(b.uiFontMode); return true; }
+    if (a.animationStyle != b.animationStyle) { outLabel = L"Стиль Alt+Tab"; outVal = NexusUI::AnimationStyleNameAt(b.animationStyle); return true; }
+    if (a.frameFx != b.frameFx) { outLabel = L"3D-эффекты рамки"; outVal = BoolLbl(b.frameFx); return true; }
+    if (a.syncWindowsTheme != b.syncWindowsTheme) { outLabel = L"Синхронизация темы Win"; outVal = BoolLbl(b.syncWindowsTheme); return true; }
+    if (a.shadows != b.shadows) { outLabel = L"Тени карточек"; outVal = BoolLbl(b.shadows); return true; }
+    if (a.backgroundMode != b.backgroundMode) { outLabel = L"Фон Alt+Tab"; outVal = b.backgroundMode; return true; }
+    if (a.altTabAccentColor != b.altTabAccentColor) { outLabel = L"Акцент Alt+Tab"; outVal = (b.altTabAccentColor == L"theme") ? L"По теме" : b.altTabAccentColor; return true; }
+    if (a.groupWindows != b.groupWindows) { outLabel = L"Группировка окон"; outVal = BoolLbl(b.groupWindows); return true; }
+    if (a.wheelVolume != b.wheelVolume) { outLabel = L"Громкость колесом"; outVal = BoolLbl(b.wheelVolume); return true; }
+    if (a.closeButton != b.closeButton) { outLabel = L"Крестик в Alt+Tab"; outVal = BoolLbl(b.closeButton); return true; }
+    if (a.switchSoundEnabled != b.switchSoundEnabled) { outLabel = L"Звук Alt+Tab"; outVal = BoolLbl(b.switchSoundEnabled); return true; }
+    if (a.switchSound != b.switchSound) { outLabel = L"Мелодия Alt+Tab"; outVal = b.switchSound; return true; }
+    if (a.switchSoundVolume != b.switchSoundVolume) { outLabel = L"Громкость звука"; outVal = std::to_wstring(b.switchSoundVolume) + L"%"; return true; }
+    if (a.showDelayMs != b.showDelayMs) { outLabel = L"Задержка Alt+Tab"; outVal = std::to_wstring(b.showDelayMs) + L" мс"; return true; }
+
+    if (a.taskbarStyle != b.taskbarStyle) { outLabel = L"Стиль панели задач"; outVal = b.taskbarStyle; return true; }
+    if (a.taskbarOpacity != b.taskbarOpacity) { outLabel = L"Прозрачность панели"; outVal = std::to_wstring(b.taskbarOpacity) + L"%"; return true; }
+    if (a.osdTheme != b.osdTheme) { outLabel = L"Тема OSD громкости"; outVal = (b.osdTheme == 1) ? L"Светлая" : (b.osdTheme == 2 ? L"Тёмная" : L"Авто"); return true; }
+    if (a.taskbarDynamic != b.taskbarDynamic) { outLabel = L"Фон при развёрнутых"; outVal = BoolLbl(b.taskbarDynamic); return true; }
+    if (a.taskbarFollowTheme != b.taskbarFollowTheme) { outLabel = L"Панель под тему"; outVal = BoolLbl(b.taskbarFollowTheme); return true; }
+    if (a.taskbarAutoHide != b.taskbarAutoHide) { outLabel = L"Автоскрытие панели"; outVal = BoolLbl(b.taskbarAutoHide); return true; }
+    if (a.taskbarAlignCenter != b.taskbarAlignCenter) { outLabel = L"Иконки панели"; outVal = b.taskbarAlignCenter ? L"По центру" : L"Слева"; return true; }
+    if (a.taskbarWidgetEnabled != b.taskbarWidgetEnabled) { outLabel = L"Виджет панели задач"; outVal = BoolLbl(b.taskbarWidgetEnabled); return true; }
+    if (a.taskbarWidgetSpecsMode != b.taskbarWidgetSpecsMode) { outLabel = L"Режим виджета панели"; outVal = b.taskbarWidgetSpecsMode ? L"Спеки ПК" : L"Батареи"; return true; }
+    if (a.taskbarBatteryNotify != b.taskbarBatteryNotify) { outLabel = L"Уведомл. о заряде"; outVal = BoolLbl(b.taskbarBatteryNotify); return true; }
+    if (a.taskbarWidgetAccent != b.taskbarWidgetAccent) { outLabel = L"Акцент виджета панели"; outVal = std::to_wstring(b.taskbarWidgetAccent); return true; }
+    if (a.taskbarSpecPreset != b.taskbarSpecPreset) { outLabel = L"Пресет спеков"; outVal = b.taskbarSpecPreset; return true; }
+    if (a.taskbarShowCpuPct != b.taskbarShowCpuPct || a.taskbarShowCpuTemp != b.taskbarShowCpuTemp ||
+        a.taskbarShowGpuPct != b.taskbarShowGpuPct || a.taskbarShowGpuTemp != b.taskbarShowGpuTemp ||
+        a.taskbarShowRam != b.taskbarShowRam || a.taskbarShowMaxTemp != b.taskbarShowMaxTemp ||
+        a.taskbarShowBatteriesInSpecs != b.taskbarShowBatteriesInSpecs ||
+        a.taskbarRamFormat != b.taskbarRamFormat || a.taskbarSpecsRate != b.taskbarSpecsRate) {
+        outLabel = L"Датчики виджета панели"; outVal = L"Обновлено"; return true;
+    }
+
+    if (a.islandEnabled != b.islandEnabled) { outLabel = L"Динамический остров"; outVal = BoolLbl(b.islandEnabled); return true; }
+    if (a.islandShowMode != b.islandShowMode) { outLabel = L"Показ Острова"; outVal = (b.islandShowMode == 1) ? L"Всегда" : (b.islandShowMode == 2 ? L"Стримы" : L"Умный"); return true; }
+    if (a.islandGlassMode != b.islandGlassMode) { outLabel = L"Стекло Острова"; outVal = (b.islandGlassMode == 1) ? L"Liquid" : (b.islandGlassMode == 2 ? L"Acrylic" : L"Авто"); return true; }
+    if (a.islandThemeMode != b.islandThemeMode) { outLabel = L"Тема Острова"; outVal = (b.islandThemeMode == 1) ? L"Тёмная" : (b.islandThemeMode == 2 ? L"Светлая" : L"Авто"); return true; }
+    if (a.islandSkin != b.islandSkin) { outLabel = L"Скин Острова"; outVal = (b.islandSkin == 1) ? L"Nothing" : (b.islandSkin == 2 ? L"OLED" : (b.islandSkin == 3 ? L"Минимал" : L"Liquid Glass")); return true; }
+    if (a.islandAccent != b.islandAccent) { outLabel = L"Акцент Острова"; outVal = std::to_wstring(b.islandAccent); return true; }
+    if (a.islandFollowTheme != b.islandFollowTheme) { outLabel = L"Остров под тему"; outVal = BoolLbl(b.islandFollowTheme); return true; }
+    if (a.islandBlur != b.islandBlur) { outLabel = L"Размытие Острова"; outVal = std::to_wstring(b.islandBlur); return true; }
+    if (a.islandOpacity != b.islandOpacity) { outLabel = L"Прозрачность Острова"; outVal = std::to_wstring(b.islandOpacity) + L"%"; return true; }
+    if (a.islandFontScale != b.islandFontScale) { outLabel = L"Масштаб текста Острова"; outVal = std::to_wstring(b.islandFontScale) + L"%"; return true; }
+    if (a.islandHotkey != b.islandHotkey) { outLabel = L"Клавиши Острова"; outVal = BoolLbl(b.islandHotkey); return true; }
+    if (a.islandInGames != b.islandInGames) { outLabel = L"Остров поверх игр"; outVal = BoolLbl(b.islandInGames); return true; }
+    if (a.islandBrowserLine != b.islandBrowserLine) { outLabel = L"В линию в браузере"; outVal = BoolLbl(b.islandBrowserLine); return true; }
+    if (a.islandMusic != b.islandMusic) { outLabel = L"Музыка на Острове"; outVal = BoolLbl(b.islandMusic); return true; }
+    if (a.islandVolume != b.islandVolume) { outLabel = L"Тост громкости"; outVal = BoolLbl(b.islandVolume); return true; }
+    if (a.islandClipboard != b.islandClipboard) { outLabel = L"Тост буфера обмена"; outVal = BoolLbl(b.islandClipboard); return true; }
+    if (a.islandLayout != b.islandLayout) { outLabel = L"Индикатор раскладки"; outVal = BoolLbl(b.islandLayout); return true; }
+    if (a.islandCaps != b.islandCaps) { outLabel = L"Индикатор Caps Lock"; outVal = BoolLbl(b.islandCaps); return true; }
+    if (a.islandAudio != b.islandAudio) { outLabel = L"Тост аудиоустройств"; outVal = BoolLbl(b.islandAudio); return true; }
+    if (a.islandNotify != b.islandNotify) { outLabel = L"Уведомления Острова"; outVal = BoolLbl(b.islandNotify); return true; }
+    if (a.islandCalls != b.islandCalls) { outLabel = L"Звонки Discord на Острове"; outVal = BoolLbl(b.islandCalls); return true; }
+    if (a.islandWeather != b.islandWeather) { outLabel = L"Погода на Острове"; outVal = BoolLbl(b.islandWeather); return true; }
+    if (a.islandPetEnabled != b.islandPetEnabled) { outLabel = L"Питомец на Острове"; outVal = BoolLbl(b.islandPetEnabled); return true; }
+    if (a.islandPetSkin != b.islandPetSkin) { outLabel = L"Скин питомца"; outVal = (b.islandPetSkin == 1) ? L"Мишка" : (b.islandPetSkin == 2 ? L"Квант-Бот" : L"Кот"); return true; }
+    if (a.islandDownloads != b.islandDownloads) { outLabel = L"Загрузки на Острове"; outVal = BoolLbl(b.islandDownloads); return true; }
+    if (a.islandGameStats != b.islandGameStats) { outLabel = L"Датчики игр (GPU/Пинг)"; outVal = BoolLbl(b.islandGameStats); return true; }
+    if (a.islandTools != b.islandTools) { outLabel = L"Инструменты и заметки"; outVal = BoolLbl(b.islandTools); return true; }
+
+    if (a.pcWidgetEnabled != b.pcWidgetEnabled) { outLabel = L"Виджет ПК"; outVal = BoolLbl(b.pcWidgetEnabled); return true; }
+    if (a.batWidgetEnabled != b.batWidgetEnabled) { outLabel = L"Виджет батарей"; outVal = BoolLbl(b.batWidgetEnabled); return true; }
+    if (a.mediaWidgetEnabled != b.mediaWidgetEnabled) { outLabel = L"Виджет медиаплеера"; outVal = BoolLbl(b.mediaWidgetEnabled); return true; }
+    if (a.clipWidgetEnabled != b.clipWidgetEnabled) { outLabel = L"Виджет буфера"; outVal = BoolLbl(b.clipWidgetEnabled); return true; }
+    if (a.clipWidgetMask != b.clipWidgetMask) { outLabel = L"Маска буфера обмена"; outVal = BoolLbl(b.clipWidgetMask); return true; }
+    if (a.netWidgetEnabled != b.netWidgetEnabled) { outLabel = L"Виджет графика сети"; outVal = BoolLbl(b.netWidgetEnabled); return true; }
+    if (a.weatherWidgetEnabled != b.weatherWidgetEnabled) { outLabel = L"Виджет погоды"; outVal = BoolLbl(b.weatherWidgetEnabled); return true; }
+    if (a.sysWidgetEnabled != b.sysWidgetEnabled) { outLabel = L"Системный монитор"; outVal = BoolLbl(b.sysWidgetEnabled); return true; }
+    if (a.folderWidgetEnabled != b.folderWidgetEnabled) { outLabel = L"Виджет папок"; outVal = BoolLbl(b.folderWidgetEnabled); return true; }
+    if (a.quickWidgetEnabled != b.quickWidgetEnabled) { outLabel = L"Быстрые кнопки"; outVal = BoolLbl(b.quickWidgetEnabled); return true; }
+    if (a.widgetJellyFx != b.widgetJellyFx) { outLabel = L"Физика «желе»"; outVal = BoolLbl(b.widgetJellyFx); return true; }
+    if (a.widgetWinDVisible != b.widgetWinDVisible) { outLabel = L"Сохранять при Win+D"; outVal = BoolLbl(b.widgetWinDVisible); return true; }
+    if (a.folderGridIdx != b.folderGridIdx || a.folderShowLabels != b.folderShowLabels || a.folderTakeFromDesktop != b.folderTakeFromDesktop) {
+        outLabel = L"Виджет папок"; outVal = L"Обновлено"; return true;
+    }
+
+    if (a.festivePreset != b.festivePreset) { outLabel = L"Зимний пресет"; outVal = b.festivePreset; return true; }
+    if (a.snowEnabled != b.snowEnabled) { outLabel = L"Снегопад"; outVal = BoolLbl(b.snowEnabled); return true; }
+    if (a.snowDesktopOnly != b.snowDesktopOnly) { outLabel = L"Снег только на столе"; outVal = BoolLbl(b.snowDesktopOnly); return true; }
+    if (a.windowSnowEnabled != b.windowSnowEnabled) { outLabel = L"Сугробы на окнах"; outVal = BoolLbl(b.windowSnowEnabled); return true; }
+    if (a.taskbarSnowEnabled != b.taskbarSnowEnabled) { outLabel = L"Снег на панели"; outVal = BoolLbl(b.taskbarSnowEnabled); return true; }
+    if (a.snowplowEnabled != b.snowplowEnabled) { outLabel = L"Снегоуборщик"; outVal = BoolLbl(b.snowplowEnabled); return true; }
+    if (a.snowplowSkin != b.snowplowSkin) { outLabel = L"Скин снегоуборщика"; outVal = (b.snowplowSkin == 1) ? L"Cola" : (b.snowplowSkin == 2 ? L"Fortnite" : L"Дефолт"); return true; }
+    if (a.snowDensity != b.snowDensity) { outLabel = L"Плотность снега"; outVal = std::to_wstring(b.snowDensity); return true; }
+    if (a.snowSpeedPct != b.snowSpeedPct) { outLabel = L"Скорость снега"; outVal = std::to_wstring(b.snowSpeedPct) + L"%"; return true; }
+    if (a.snowFps != b.snowFps) { outLabel = L"FPS снега"; outVal = std::to_wstring(b.snowFps); return true; }
+    if (a.garlandMode != b.garlandMode) { outLabel = L"Режим гирлянды"; outVal = std::to_wstring(b.garlandMode); return true; }
+    if (a.garlandBrightness != b.garlandBrightness) { outLabel = L"Яркость гирлянды"; outVal = std::to_wstring(b.garlandBrightness); return true; }
+    if (a.garlandOverApps != b.garlandOverApps) { outLabel = L"Гирлянда поверх окон"; outVal = BoolLbl(b.garlandOverApps); return true; }
+    if (a.treeEnabled != b.treeEnabled || a.treeDecorEnabled != b.treeDecorEnabled ||
+        a.treeSide != b.treeSide || a.treeScale != b.treeScale) { outLabel = L"Новогодняя ёлка"; outVal = BoolLbl(b.treeEnabled); return true; }
+    if (a.snowmanEnabled != b.snowmanEnabled || a.snowmanCount != b.snowmanCount ||
+        a.snowmanScale != b.snowmanScale || a.snowmanWalk != b.snowmanWalk) { outLabel = L"Снеговики"; outVal = BoolLbl(b.snowmanEnabled); return true; }
+    if (a.nyWidgetEnabled != b.nyWidgetEnabled || a.nyWidgetContent != b.nyWidgetContent ||
+        a.nyWidgetStyle != b.nyWidgetStyle || a.nyWidgetOpacity != b.nyWidgetOpacity ||
+        a.nyWidgetScale != b.nyWidgetScale || a.nyWidgetAccent != b.nyWidgetAccent ||
+        a.nyWidgetLocked != b.nyWidgetLocked) {
+        outLabel = L"Зимний виджет"; outVal = BoolLbl(b.nyWidgetEnabled); return true;
+    }
+
+    if (a.autoStart != b.autoStart) { outLabel = L"Автозапуск Windows"; outVal = BoolLbl(b.autoStart); return true; }
+    if (a.memoryWatchdog != b.memoryWatchdog) { outLabel = L"Контроль памяти"; outVal = BoolLbl(b.memoryWatchdog); return true; }
+    if (a.nyGreetingOnStart != b.nyGreetingOnStart) { outLabel = L"Новогоднее приветствие"; outVal = BoolLbl(b.nyGreetingOnStart); return true; }
+    if (a.nyMusicOnStart != b.nyMusicOnStart) { outLabel = L"Музыка при запуске"; outVal = BoolLbl(b.nyMusicOnStart); return true; }
+    if (a.glassUiBackdrop != b.glassUiBackdrop) { outLabel = L"Стекло окна настроек"; outVal = BoolLbl(b.glassUiBackdrop); return true; }
+    if (a.stretchCompMode != b.stretchCompMode) { outLabel = L"Коррекция 1440×1080"; outVal = std::to_wstring(b.stretchCompMode); return true; }
+    if (a.phoneBridgeEnabled != b.phoneBridgeEnabled) { outLabel = L"Связь с телефоном"; outVal = BoolLbl(b.phoneBridgeEnabled); return true; }
+    if (a.phoneRemotePower != b.phoneRemotePower) { outLabel = L"Питание ПК с телефона"; outVal = BoolLbl(b.phoneRemotePower); return true; }
+    if (a.phoneAutoAcceptFiles != b.phoneAutoAcceptFiles) { outLabel = L"Автоприём файлов"; outVal = BoolLbl(b.phoneAutoAcceptFiles); return true; }
+    if (a.phoneReceiveDir != b.phoneReceiveDir) { outLabel = L"Папка файлов"; outVal = L"Изменена"; return true; }
+    if (a.selectionColor != b.selectionColor) { outLabel = L"Цвет выделения"; outVal = b.selectionColor; return true; }
+    if (a.weatherCity != b.weatherCity) { outLabel = L"Город погоды"; outVal = b.weatherCity; return true; }
+    return false;
+}
+
+void PollSettingsDiffToIsland(SettingsWindowState& st) {
+    if (!st.hasLastNotified) {
+        st.lastNotifiedData = st.ui.Settings();
+        st.hasLastNotified = true;
+        return;
+    }
+    if (st.ui.IsDraggingSlider()) return;
+    std::wstring lbl, val;
+    const NexusSettingsData& cur = st.ui.Settings();
+    if (DescribeChangedSetting(st.lastNotifiedData, cur, lbl, val)) {
+        st.lastNotifiedData = cur;
+        NotifyIslandSettingChange(lbl, val, false);
+    } else {
+        st.lastNotifiedData = cur;
+    }
+}
+
+void SyncPhoneTransferUi(SettingsWindowState& st) {
+    auto pst = GetPhoneBridgeStatus();
+    st.ui.SetPhoneBridgeInfo(pst.statusText, pst.connected);
+    PhoneTransferUiInfo ti;
+    ti.autoAcceptFiles = pst.autoAcceptFiles;
+    ti.receiveDir = pst.receiveDir;
+    ti.lastReceivedText = pst.lastReceivedText;
+    ti.lastReceivedFilePath = pst.lastReceivedFilePath;
+    ti.lastTransferStatus = pst.lastTransferStatus;
+    ti.hasPendingOffer = pst.pendingOffer.active;
+    ti.pendingOfferName = pst.pendingOffer.fileName;
+    ti.pendingOfferBytes = pst.pendingOffer.totalBytes;
+    ti.xferActive = pst.xferProgress.active;
+    ti.xferUpload = pst.xferProgress.upload;
+    ti.xferName = pst.xferProgress.fileName;
+    ti.xferDone = pst.xferProgress.doneBytes;
+    ti.xferTotal = pst.xferProgress.totalBytes;
+    ti.xferMbps = pst.xferProgress.mbps;
+    st.ui.SetPhoneTransferInfo(ti);
+    st.ui.SetIslandRuntimeState(IsDynamicIslandManuallyHidden(), IsDynamicIslandLineCollapsed());
+
+    IslandNotifStatsSnapshot ns = GetIslandNotifStats();
+    NotifStatsUiInfo nui;
+    nui.dateStr = std::move(ns.dateStr);
+    nui.totalToday = ns.totalToday;
+    nui.phoneToday = ns.phoneToday;
+    nui.pcToday = ns.pcToday;
+    nui.topApp = std::move(ns.topApp);
+    nui.topAppCount = ns.topAppCount;
+    nui.topSender = std::move(ns.topSender);
+    nui.topSenderCount = ns.topSenderCount;
+    nui.peakHour = ns.peakHour;
+    nui.peakHourCount = ns.peakHourCount;
+    nui.hourlyCounts = ns.hourlyCounts;
+    for (auto& s : ns.sources) {
+        nui.sources.push_back({std::move(s.app), std::move(s.origin), s.count, s.color});
+    }
+    for (auto& r : ns.recent) {
+        nui.recent.push_back({std::move(r.timeStr), std::move(r.dateStr), std::move(r.origin),
+                              std::move(r.app), std::move(r.sender), std::move(r.body), r.color});
+    }
+    st.ui.SetNotifStatsInfo(nui);
+}
+
+bool CopyWstringToClipboardUi(HWND owner, const std::wstring& txt) {
+    if (txt.empty()) return false;
+    if (!OpenClipboard(owner)) return false;
+    EmptyClipboard();
+    size_t bytes = (txt.size() + 1) * sizeof(wchar_t);
+    HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (hg) {
+        void* p = GlobalLock(hg);
+        if (p) {
+            memcpy(p, txt.data(), bytes);
+            GlobalUnlock(hg);
+            SetClipboardData(CF_UNICODETEXT, hg);
+        } else {
+            GlobalFree(hg);
+        }
+    }
+    CloseClipboard();
+    return true;
+}
 
 void EnsureAnimTimer(SettingsWindowState& st) {
     if (!st.hwnd || st.animTimerOn) return;
@@ -196,6 +402,7 @@ DynamicIslandConfig BuildIslandCfgFromData(const NexusSettingsData& d) {
     c.followAppTheme = d.islandFollowTheme;
     c.hotkeyEnabled = d.islandHotkey;
     c.showInGames = d.islandInGames;
+    c.autoLineInBrowser = d.islandBrowserLine;
     c.showMusic = d.islandMusic;
     c.showVolume = d.islandVolume;
     c.showClipboard = d.islandClipboard;
@@ -752,6 +959,7 @@ void LoadSettingsIntoUI(SettingsWindowState& st) {
     d.weatherCityChosen = ReadInt(L"weatherCityChosen") != 0;
     d.islandHotkey = ic.hotkeyEnabled;
     d.islandInGames = ic.showInGames;
+    d.islandBrowserLine = ic.autoLineInBrowser;
     d.islandMusic = ic.showMusic;
     d.islandVolume = ic.showVolume;
     d.islandClipboard = ic.showClipboard;
@@ -788,15 +996,17 @@ void LoadSettingsIntoUI(SettingsWindowState& st) {
 
     d.phoneBridgeEnabled = ReadInt(L"phoneBridgeEnabled") != 0;
     d.phoneRemotePower = ReadInt(L"phoneRemotePower") != 0;
+    d.phoneAutoAcceptFiles = ReadInt(L"phoneAutoAcceptFiles") != 0;
+    d.phoneReceiveDir = ReadString(L"phoneReceiveDir");
     d.phonePairCode = ReadString(L"phonePairCode");
     ApplyPhoneBridgeEnabled(d.phoneBridgeEnabled);
     ApplyPhoneRemotePowerEnabled(d.phoneRemotePower);
-    {
-        auto pst = GetPhoneBridgeStatus();
-        st.ui.SetPhoneBridgeInfo(pst.statusText, pst.connected);
-    }
+    ApplyPhoneFileSettings(d.phoneAutoAcceptFiles, d.phoneReceiveDir);
+    SyncPhoneTransferUi(st);
 
     st.ui.SetSettings(d);
+    st.lastNotifiedData = st.ui.Settings();
+    st.hasLastNotified = true;
     st.ui.SetStatusText(L"", false);
     RefreshCursorPacks(st);
 }
@@ -875,14 +1085,20 @@ void SaveSettingsFromUI(NexusUI& ui) {
     InvalidateDisplayStretchCache();
     WriteSetting(L"phoneBridgeEnabled", d.phoneBridgeEnabled ? L"1" : L"0");
     WriteSetting(L"phoneRemotePower", d.phoneRemotePower ? L"1" : L"0");
+    WriteSetting(L"phoneAutoAcceptFiles", d.phoneAutoAcceptFiles ? L"1" : L"0");
+    WriteSetting(L"phoneReceiveDir", d.phoneReceiveDir);
     ApplyPhoneBridgeEnabled(d.phoneBridgeEnabled);
     ApplyPhoneRemotePowerEnabled(d.phoneRemotePower);
+    ApplyPhoneFileSettings(d.phoneAutoAcceptFiles, d.phoneReceiveDir);
 
     if (g_overlayWnd) {
         PostMessageW(g_overlayWnd, WM_APP + 30, static_cast<WPARAM>(d.themeId), 0);
         PostMessageW(g_overlayWnd, WM_APP + 6, 0, 0);
     }
     ui.SetStatusText(L"Сохранено ✓", false);
+    g_state.lastNotifiedData = d;
+    g_state.hasLastNotified = true;
+    NotifyIslandSettingChange(L"Настройки сохранены", L"Все параметры записаны ✓", true);
 }
 
 void ResetDefaultsToUI(NexusUI& ui) {
@@ -902,12 +1118,16 @@ void ResetDefaultsToUI(NexusUI& ui) {
     ApplyDynamicIslandConfig(BuildIslandCfgFromData(d));
     ApplyPhoneBridgeEnabled(d.phoneBridgeEnabled);
     ApplyPhoneRemotePowerEnabled(d.phoneRemotePower);
+    ApplyPhoneFileSettings(d.phoneAutoAcceptFiles, d.phoneReceiveDir);
     InvalidateDisplayStretchCache();
     if (ui.Hwnd() && IsWindow(ui.Hwnd())) {
         ApplyWindowGlassBackdrop(ui.Hwnd(), d.glassUiBackdrop && d.themeId != 2 && d.themeId != 10,
                                  RGB(14, 18, 28), d.themeId == 5 ? 165 : 192);
     }
     ui.SetSettings(d);
+    g_state.lastNotifiedData = ui.Settings();
+    g_state.hasLastNotified = true;
+    NotifyIslandSettingChange(L"Сброс настроек", L"По умолчанию", false);
     ui.SetStatusText(L"Сброшено", true);
 }
 
@@ -1130,9 +1350,98 @@ void HandleAction(SettingsWindowState& st, NexusUI::ActionId action) {
     case NexusUI::ActionId::UnpairPhoneNow: {
         UnpairPhoneBridge();
         st.ui.MutableSettings().phonePairCode.clear();
-        auto pst = GetPhoneBridgeStatus();
-        st.ui.SetPhoneBridgeInfo(pst.statusText, pst.connected);
+        SyncPhoneTransferUi(st);
         st.ui.SetStatusText(L"Телефон отвязан", false);
+        break;
+    }
+    case NexusUI::ActionId::ApplyPhoneFileSettingsNow: {
+        const auto& s = st.ui.Settings();
+        WriteSetting(L"phoneAutoAcceptFiles", s.phoneAutoAcceptFiles ? L"1" : L"0");
+        WriteSetting(L"phoneReceiveDir", s.phoneReceiveDir);
+        ApplyPhoneFileSettings(s.phoneAutoAcceptFiles, s.phoneReceiveDir);
+        SyncPhoneTransferUi(st);
+        break;
+    }
+    case NexusUI::ActionId::BrowsePhoneReceiveDirNow: {
+        std::wstring picked = BrowseFolderDialog(st.hwnd, L"Выберите папку для сохранения файлов с телефона");
+        if (!picked.empty()) {
+            auto& ms = st.ui.MutableSettings();
+            ms.phoneReceiveDir = picked;
+            WriteSetting(L"phoneReceiveDir", picked);
+            ApplyPhoneFileSettings(ms.phoneAutoAcceptFiles, picked);
+            SyncPhoneTransferUi(st);
+            st.ui.SetStatusText(L"Папка сохранения выбрана ✓", false);
+        }
+        break;
+    }
+    case NexusUI::ActionId::OpenPhoneReceiveDirNow: {
+        auto pst = GetPhoneBridgeStatus();
+        std::wstring dir = pst.receiveDir.empty() ? GetDefaultPhoneReceiveDir() : pst.receiveDir;
+        CreateDirectoryW(dir.c_str(), nullptr);
+        ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        break;
+    }
+    case NexusUI::ActionId::SendClipboardTextToPhoneNow: {
+        if (SendClipboardTextToPhone(st.hwnd)) {
+            SyncPhoneTransferUi(st);
+            st.ui.SetStatusText(L"Текст из буфера отправлен на телефон ✓", false);
+        } else {
+            st.ui.SetStatusText(L"Буфер пуст или телефон не подключён", false);
+        }
+        break;
+    }
+    case NexusUI::ActionId::SendCustomTextToPhoneNow: {
+        std::wstring txt = st.ui.Settings().phoneSendText;
+        if (txt.empty()) {
+            st.ui.SetStatusText(L"Введите текст для отправки", false);
+        } else if (SendTextToPhone(txt)) {
+            st.ui.MutableSettings().phoneSendText.clear();
+            SyncPhoneTransferUi(st);
+            st.ui.SetStatusText(L"Сообщение отправлено на телефон ✓", false);
+        } else {
+            st.ui.SetStatusText(L"Телефон не подключён по Wi-Fi", false);
+        }
+        break;
+    }
+    case NexusUI::ActionId::CopyPhoneReceivedTextNow: {
+        auto pst = GetPhoneBridgeStatus();
+        if (!pst.lastReceivedText.empty() && CopyWstringToClipboardUi(st.hwnd, pst.lastReceivedText)) {
+            st.ui.SetStatusText(L"Текст скопирован в буфер ПК ✓", false);
+        } else {
+            st.ui.SetStatusText(L"Нет принятого текста", false);
+        }
+        break;
+    }
+    case NexusUI::ActionId::SendFileToPhoneNow: {
+        std::wstring picked = BrowseFileDialog(st.hwnd, L"Все файлы (*.*)\0*.*\0", L"Отправить файл на телефон (без сжатия)");
+        if (!picked.empty()) {
+            if (SendFileToPhone(picked)) {
+                SyncPhoneTransferUi(st);
+                st.ui.SetStatusText(L"Файл поставлен в отправку на телефон ✓", false);
+            } else {
+                st.ui.SetStatusText(L"Не удалось отправить (проверьте связь с телефоном)", false);
+            }
+        }
+        break;
+    }
+    case NexusUI::ActionId::AcceptPhoneFileNow: {
+        if (AcceptPendingPhoneFile()) {
+            SyncPhoneTransferUi(st);
+            st.ui.SetStatusText(L"Приём файла запущен...", false);
+        }
+        break;
+    }
+    case NexusUI::ActionId::RejectPhoneFileNow: {
+        RejectPendingPhoneFile();
+        SyncPhoneTransferUi(st);
+        st.ui.SetStatusText(L"Файл отклонён", false);
+        break;
+    }
+    case NexusUI::ActionId::OpenLastReceivedFileNow: {
+        auto pst = GetPhoneBridgeStatus();
+        if (!pst.lastReceivedFilePath.empty()) {
+            ShellExecuteW(nullptr, L"open", pst.lastReceivedFilePath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
         break;
     }
     case NexusUI::ActionId::ApplySwitcherTimingNow: {
@@ -1177,6 +1486,38 @@ void HandleAction(SettingsWindowState& st, NexusUI::ActionId action) {
     case NexusUI::ActionId::ApplyIslandNow: {
         DynamicIslandConfig ic = BuildIslandCfgFromData(st.ui.Settings());
         ApplyDynamicIslandConfig(ic);
+        st.ui.SetIslandRuntimeState(IsDynamicIslandManuallyHidden(), IsDynamicIslandLineCollapsed());
+        break;
+    }
+    case NexusUI::ActionId::ToggleIslandVisibilityNow: {
+        if (!st.ui.Settings().islandEnabled) {
+            st.ui.MutableSettings().islandEnabled = true;
+            SetDynamicIslandManuallyHidden(false);
+            ApplyDynamicIslandConfig(BuildIslandCfgFromData(st.ui.Settings()));
+            st.ui.SetIslandRuntimeState(false, IsDynamicIslandLineCollapsed());
+            st.ui.SetStatusText(L"Остров показан", true);
+        } else {
+            const bool nextHidden = !IsDynamicIslandManuallyHidden();
+            SetDynamicIslandManuallyHidden(nextHidden);
+            st.ui.SetIslandRuntimeState(nextHidden, IsDynamicIslandLineCollapsed());
+            st.ui.SetStatusText(nextHidden ? L"Остров скрыт" : L"Остров показан", false);
+        }
+        break;
+    }
+    case NexusUI::ActionId::ToggleIslandLineNow: {
+        ToggleDynamicIslandLineMode();
+        st.ui.SetIslandRuntimeState(false, !IsDynamicIslandLineCollapsed());
+        break;
+    }
+    case NexusUI::ActionId::OpenNotifStatsPage: {
+        SyncPhoneTransferUi(st);
+        st.ui.SetPage(AppPage::NotifStats);
+        break;
+    }
+    case NexusUI::ActionId::ClearNotifStatsNow: {
+        ClearIslandNotifStats();
+        SyncPhoneTransferUi(st);
+        st.ui.SetStatusText(L"Статистика уведомлений очищена ✓", false);
         break;
     }
     case NexusUI::ActionId::SearchWeatherCityNow: {
@@ -1351,6 +1692,23 @@ void HandleAction(SettingsWindowState& st, NexusUI::ActionId action) {
 }
 
 void HandleDropFiles(SettingsWindowState& st, HDROP drop) {
+    const UINT count = DragQueryFileW(drop, 0xFFFFFFFFu, nullptr, 0);
+    if (st.ui.CurrentPage() == AppPage::Settings && st.ui.ActiveTab() == 2) {
+        int queued = 0;
+        for (UINT idx = 0; idx < count; ++idx) {
+            wchar_t path[MAX_PATH]{};
+            if (DragQueryFileW(drop, idx, path, MAX_PATH)) {
+                DWORD attr = GetFileAttributesW(path);
+                if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+                    if (SendFileToPhone(path)) ++queued;
+                }
+            }
+        }
+        SyncPhoneTransferUi(st);
+        st.ui.SetStatusText(queued > 0 ? (L"Отправка на телефон: " + std::to_wstring(queued) + L" файл(ов)") : L"Подключите телефон в Wi-Fi", false);
+        DragFinish(drop);
+        return;
+    }
     wchar_t path[MAX_PATH]{};
     if (DragQueryFileW(drop, 0, path, MAX_PATH)) {
         std::wstring pth = path;
@@ -1445,13 +1803,14 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                              sp.tempCelsius > 0 ? (L", " + std::to_wstring(sp.tempCelsius) + L"°").c_str() : L"");
                 sum += pcBuf;
                 st.ui.SetTaskbarWidgetSummary(sum);
-            } else if (st.ui.CurrentPage() == AppPage::Settings && st.ui.ActiveTab() == 2) {
-                auto pst = GetPhoneBridgeStatus();
-                st.ui.SetPhoneBridgeInfo(pst.statusText, pst.connected);
+            } else if ((st.ui.CurrentPage() == AppPage::Settings && st.ui.ActiveTab() == 2) ||
+                       st.ui.CurrentPage() == AppPage::NotifStats) {
+                SyncPhoneTransferUi(st);
                 if (st.ui.HasFocusedInput()) InvalidateRect(hwnd, nullptr, FALSE);
             } else if (st.ui.HasFocusedInput()) {
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
+            PollSettingsDiffToIsland(st);
         }
         return 0;
 
@@ -1587,6 +1946,7 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             ApplyFestiveConfig(BuildFestiveCfgFromData(s, GetFestiveConfigSnapshot()));
             if (g_overlayWnd) PostMessageW(g_overlayWnd, WM_APP + 30, static_cast<WPARAM>(themeId), 0);
         }
+        PollSettingsDiffToIsland(st);
         return 0;
     }
 
@@ -1595,6 +1955,7 @@ LRESULT CALLBACK SettingsWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             ReleaseCapture();
             st.ui.OnMouseUp(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
             g_switchSoundVolume.store(st.ui.Settings().switchSoundVolume);
+            PollSettingsDiffToIsland(st);
         }
         return 0;
 

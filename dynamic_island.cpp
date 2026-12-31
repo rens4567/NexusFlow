@@ -64,6 +64,8 @@ constexpr UINT WM_APP_ISLAND_VOL = WM_APP + 151;
 constexpr UINT WM_APP_ISLAND_TOGGLE = WM_APP + 152;
 constexpr UINT WM_APP_ISLAND_PHONE = WM_APP + 153;
 constexpr UINT WM_APP_ISLAND_TR = WM_APP + 154;
+constexpr UINT WM_APP_ISLAND_SETTING = WM_APP + 155;
+constexpr UINT WM_APP_ISLAND_LINE = WM_APP + 156;
 constexpr UINT WM_APP_OPEN_SETTINGS = WM_APP + 40;
 constexpr int kHotkeyId = 0x4E46;
 constexpr int kHotkeyStretchId = 0x4E47;
@@ -2252,8 +2254,18 @@ struct NoteToast {
     std::wstring body;
     std::wstring link;
     std::wstring replyId;
+    std::wstring copyText;
     uint32_t color = kColBlue;
 };
+
+struct PendingSettingToast {
+    std::wstring label;
+    std::wstring valueText;
+    bool isSaved = false;
+    bool pending = false;
+};
+std::mutex g_settingMtx;
+PendingSettingToast g_settingToast;
 
 struct TranslateToastResult {
     std::wstring src;
@@ -2726,6 +2738,171 @@ HANDLE g_senseThread = nullptr;
 std::atomic<ULONGLONG> g_mutePendingUntilMs{0};
 std::atomic<int> g_overrideMute{-1};
 
+// ---------------------------------------------------------------------------
+// Daily Notification Statistics & History (%APPDATA%\NexusFlow\notif_stats.dat)
+// ---------------------------------------------------------------------------
+struct StoredNotifStat {
+    SYSTEMTIME st{};
+    std::wstring dateIso;   // YYYY-MM-DD
+    std::wstring timeHmS;   // HH:MM:SS
+    std::wstring origin;    // L"Телефон" or L"ПК"
+    std::wstring app;
+    std::wstring sender;
+    std::wstring body;
+    uint32_t color = 0x38BDF8;
+};
+
+std::mutex g_notifStatMtx;
+bool g_notifStatLoaded = false;
+std::wstring g_notifStatDateIso;
+std::vector<StoredNotifStat> g_notifStatLog;
+
+std::wstring CurrentDateIsoLocal(SYSTEMTIME* outSt = nullptr) {
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    if (outSt) *outSt = st;
+    wchar_t buf[32]{};
+    swprintf_s(buf, L"%04d-%02d-%02d", st.wYear, st.wMonth, st.wDay);
+    return buf;
+}
+
+std::wstring NotifStatsFilePath() {
+    return AppDataDir() + L"\\notif_stats.dat";
+}
+
+std::string EncodeNotifFieldU8(std::wstring s) {
+    for (wchar_t& c : s) {
+        if (c == L'\r' || c == L'\n' || c == L'\t') c = L' ';
+    }
+    if (s.size() > 360) {
+        s.resize(357);
+        s += L"...";
+    }
+    if (s.empty()) return {};
+    int need = WideCharToMultiByte(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0, nullptr, nullptr);
+    if (need <= 0) return {};
+    std::string out(need, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), out.data(), need, nullptr, nullptr);
+    return out;
+}
+
+std::wstring DecodeNotifFieldU8(const std::string& u8) {
+    if (u8.empty()) return {};
+    int need = MultiByteToWideChar(CP_UTF8, 0, u8.data(), static_cast<int>(u8.size()), nullptr, 0);
+    if (need <= 0) return {};
+    std::wstring out(need, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, u8.data(), static_cast<int>(u8.size()), out.data(), need);
+    return out;
+}
+
+void EnsureNotifStatsLoadedLocked(const std::wstring& todayIso) {
+    if (g_notifStatLoaded && g_notifStatDateIso == todayIso) return;
+    g_notifStatLoaded = true;
+    g_notifStatDateIso = todayIso;
+    g_notifStatLog.clear();
+
+    HANDLE hf = CreateFileW(NotifStatsFilePath().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hf == INVALID_HANDLE_VALUE) return;
+    LARGE_INTEGER fsz{};
+    GetFileSizeEx(hf, &fsz);
+    if (fsz.QuadPart > 0 && fsz.QuadPart < 2 * 1024 * 1024) {
+        std::string raw(static_cast<size_t>(fsz.QuadPart), '\0');
+        DWORD rd = 0;
+        if (ReadFile(hf, raw.data(), static_cast<DWORD>(raw.size()), &rd, nullptr)) {
+            raw.resize(rd);
+            size_t pos = 0;
+            while (pos < raw.size()) {
+                size_t nl = raw.find('\n', pos);
+                if (nl == std::string::npos) nl = raw.size();
+                std::string line = raw.substr(pos, nl - pos);
+                pos = nl + 1;
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line.empty()) continue;
+                std::vector<std::string> cols;
+                size_t c0 = 0;
+                for (int k = 0; k < 6; ++k) {
+                    size_t tb = line.find('\t', c0);
+                    if (tb == std::string::npos) break;
+                    cols.push_back(line.substr(c0, tb - c0));
+                    c0 = tb + 1;
+                }
+                cols.push_back(c0 <= line.size() ? line.substr(c0) : "");
+                if (cols.size() < 7) continue;
+                std::wstring d = DecodeNotifFieldU8(cols[0]);
+                if (d != todayIso) continue;
+                StoredNotifStat e;
+                e.dateIso = std::move(d);
+                e.timeHmS = DecodeNotifFieldU8(cols[1]);
+                if (e.timeHmS.size() >= 2) {
+                    e.st.wHour = static_cast<WORD>(std::clamp(_wtoi(e.timeHmS.substr(0, 2).c_str()), 0, 23));
+                }
+                e.origin = DecodeNotifFieldU8(cols[2]);
+                e.app = DecodeNotifFieldU8(cols[3]);
+                e.sender = DecodeNotifFieldU8(cols[4]);
+                e.body = DecodeNotifFieldU8(cols[5]);
+                e.color = static_cast<uint32_t>(strtoul(cols[6].c_str(), nullptr, 16));
+                if (e.color == 0) e.color = 0x38BDF8;
+                g_notifStatLog.push_back(std::move(e));
+            }
+        }
+    }
+    CloseHandle(hf);
+    if (g_notifStatLog.size() > 240) {
+        g_notifStatLog.erase(g_notifStatLog.begin(),
+                             g_notifStatLog.begin() + static_cast<ptrdiff_t>(g_notifStatLog.size() - 240));
+    }
+}
+
+void SaveNotifStatsLocked() {
+    std::string out;
+    out.reserve(g_notifStatLog.size() * 140);
+    for (const auto& e : g_notifStatLog) {
+        char colHex[16]{};
+        sprintf_s(colHex, "%06X", static_cast<unsigned>(e.color & 0xFFFFFFu));
+        out += EncodeNotifFieldU8(e.dateIso) + "\t"
+             + EncodeNotifFieldU8(e.timeHmS) + "\t"
+             + EncodeNotifFieldU8(e.origin) + "\t"
+             + EncodeNotifFieldU8(e.app) + "\t"
+             + EncodeNotifFieldU8(e.sender) + "\t"
+             + EncodeNotifFieldU8(e.body) + "\t"
+             + colHex + "\n";
+    }
+    HANDLE hf = CreateFileW(NotifStatsFilePath().c_str(), GENERIC_WRITE, 0, nullptr,
+                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hf != INVALID_HANDLE_VALUE) {
+        DWORD wr = 0;
+        if (!out.empty()) WriteFile(hf, out.data(), static_cast<DWORD>(out.size()), &wr, nullptr);
+        CloseHandle(hf);
+    }
+}
+
+void RecordNotifStat(const std::wstring& origin, const std::wstring& app,
+                     const std::wstring& sender, const std::wstring& body, uint32_t color) {
+    SYSTEMTIME st{};
+    std::wstring dateIso = CurrentDateIsoLocal(&st);
+    wchar_t tbuf[16]{};
+    swprintf_s(tbuf, L"%02d:%02d:%02d", st.wHour, st.wMinute, st.wSecond);
+
+    StoredNotifStat item;
+    item.st = st;
+    item.dateIso = dateIso;
+    item.timeHmS = tbuf;
+    item.origin = origin.empty() ? L"ПК" : origin;
+    item.app = app.empty() ? item.origin : app;
+    item.sender = sender.empty() ? item.app : sender;
+    item.body = body;
+    item.color = color ? color : 0x38BDF8;
+
+    std::lock_guard<std::mutex> lock(g_notifStatMtx);
+    EnsureNotifStatsLoadedLocked(dateIso);
+    g_notifStatLog.push_back(std::move(item));
+    if (g_notifStatLog.size() > 240) {
+        g_notifStatLog.erase(g_notifStatLog.begin());
+    }
+    SaveNotifStatsLocked();
+}
+
 DWORD WINAPI SenseWorkerProc(LPVOID) {
     HRESULT hrCom = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     WinSqliteNotes notes;
@@ -2933,6 +3110,9 @@ DWORD WINAPI SenseWorkerProc(LPVOID) {
             lastNotePoll = nowMs;
             auto polled = notes.Poll();
             if (!polled.empty()) {
+                for (const auto& n : polled) {
+                    RecordNotifStat(L"ПК", n.app, n.title, n.body, n.color);
+                }
                 std::lock_guard<std::mutex> lock(g_senseMtx);
                 for (auto& n : polled) g_senseNotes.push_back(std::move(n));
             }
@@ -3009,7 +3189,7 @@ DWORD WINAPI FrostWorkerProc(LPVOID) {
 // Island Runtime View State & Shapes
 // ---------------------------------------------------------------------------
 enum class ViewKind { None, Line, Toast, NewYear, Clock, Music, Call, Privacy, Weather, Stats, Note, Download };
-enum class ToastKind { None, Volume, Clip, Shot, Caps, Layout, Device, Weather, Notif, IslandOn, Translate, Input };
+enum class ToastKind { None, Volume, Clip, Shot, Caps, Layout, Device, Weather, Notif, IslandOn, Translate, Input, Setting };
 enum class InlineMode { None, Reply, Note };
 
 struct ActiveToast {
@@ -3020,6 +3200,7 @@ struct ActiveToast {
     std::wstring app;
     std::wstring link;
     std::wstring replyId;
+    std::wstring copyText;
     std::wstring code;
     float value01 = 0.0f;
     bool flag = false;
@@ -3104,6 +3285,7 @@ struct IslandSim {
     ViewKind peekKind = ViewKind::None;
     ULONGLONG peekUntilMs = 0;
     ULONGLONG miniMusicUntilMs = 0;
+    ULONGLONG browserLineSuppressUntilMs = 0;
     float bubW = kH, bub2W = kH;
     bool wantBub = false, wantBub2 = false, wantWp = false;
 
@@ -3268,6 +3450,44 @@ bool IsForegroundTrueFullscreen(const RECT& monRc) {
     return wr.left == monRc.left && wr.top == monRc.top && wr.right == monRc.right && wr.bottom == monRc.bottom;
 }
 
+bool IsForegroundBrowserWindow() {
+    HWND h = GetForegroundWindow();
+    if (!h) return false;
+    static HWND s_lastHwnd = nullptr;
+    static ULONGLONG s_lastAt = 0;
+    static bool s_lastBrowser = false;
+    ULONGLONG now = GetTickCount64();
+    if (h == s_lastHwnd && (now - s_lastAt) < 250ULL) return s_lastBrowser;
+
+    bool isBr = false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid) {
+        HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (hp) {
+            wchar_t path[MAX_PATH]{};
+            DWORD cch = MAX_PATH;
+            if (QueryFullProcessImageNameW(hp, 0, path, &cch)) {
+                const wchar_t* sl = wcsrchr(path, L'\\');
+                const wchar_t* base = sl ? sl + 1 : path;
+                static constexpr const wchar_t* kBrowserExes[] = {
+                    L"chrome.exe", L"msedge.exe", L"firefox.exe", L"opera.exe", L"opera_gx.exe",
+                    L"brave.exe", L"vivaldi.exe", L"browser.exe", L"zen.exe", L"floorp.exe",
+                    L"waterfox.exe", L"librewolf.exe", L"arc.exe", L"tor.exe"
+                };
+                for (const wchar_t* ex : kBrowserExes) {
+                    if (_wcsicmp(base, ex) == 0) { isBr = true; break; }
+                }
+            }
+            CloseHandle(hp);
+        }
+    }
+    s_lastHwnd = h;
+    s_lastAt = now;
+    s_lastBrowser = isBr;
+    return isBr;
+}
+
 std::pair<float, float> BaseViewSize(ViewKind k, int big, ToastKind tk) {
     if (k == ViewKind::Line) return {kLineW, kLineH};
     if (k == ViewKind::Toast) {
@@ -3280,9 +3500,10 @@ std::pair<float, float> BaseViewSize(ViewKind k, int big, ToastKind tk) {
         case ToastKind::Weather: return {300.0f, kH};
         case ToastKind::Layout: return {196.0f, kH};
         case ToastKind::Shot: return {356.0f, 94.0f};
-        case ToastKind::Notif: return (!g_is.toast.replyId.empty() || !g_is.toast.link.empty()) ? std::make_pair(408.0f, 84.0f) : std::make_pair(392.0f, 68.0f);
+        case ToastKind::Notif: return {416.0f, 84.0f};
         case ToastKind::Translate: return {404.0f, 88.0f};
         case ToastKind::Input: return {408.0f, 92.0f};
+        case ToastKind::Setting: return {336.0f, kH};
         default: return {240.0f, kH};
         }
     }
@@ -3398,6 +3619,7 @@ D2D1_COLOR_F ViewAccentColor(ViewKind k) {
         if (g_is.toast.kind == ToastKind::Translate) return HexCol(kColSky);
         if (g_is.toast.kind == ToastKind::Input) return HexCol(kColGold);
         if (g_is.toast.kind == ToastKind::Clip || g_is.toast.kind == ToastKind::Device) return HexCol(kColBlue);
+        if (g_is.toast.kind == ToastKind::Setting) return HexCol(g_is.toast.flag ? kColGreen : kColSky);
         return g_is.Fg();
     default: return g_is.Fg();
     }
@@ -4615,10 +4837,31 @@ void DrawViewContent(ID2D1DeviceContext* dc, const D2D1_RECT_F& q, ViewKind kind
             DrawTextBox(dc, g_is.fmtNum13.Get(), tb, D2D1::RectF(q.right - 56.0f, q.top, q.right - 14.0f, q.bottom), dim, DWRITE_TEXT_ALIGNMENT_TRAILING);
             return;
         }
+        if (t.kind == ToastKind::Setting) {
+            D2D1_COLOR_F col = t.flag ? HexCol(kColGreen) : HexCol(kColSky);
+            float ix = q.left + 20.0f;
+            br->SetColor(WithAlpha(col, 0.22f));
+            dc->FillEllipse(D2D1::Ellipse({ix, cy}, 10.5f, 10.5f), br.Get());
+            br->SetColor(col);
+            if (t.flag) {
+                dc->DrawLine({ix - 4.2f, cy + 0.2f}, {ix - 1.2f, cy + 3.4f}, br.Get(), 1.9f);
+                dc->DrawLine({ix - 1.2f, cy + 3.4f}, {ix + 4.8f, cy - 3.4f}, br.Get(), 1.9f);
+            } else {
+                dc->DrawEllipse(D2D1::Ellipse({ix, cy}, 3.6f, 3.6f), br.Get(), 1.7f);
+                for (int k = 0; k < 6; ++k) {
+                    float a = k * 1.0471975f;
+                    dc->DrawLine({ix + cosf(a) * 4.8f, cy + sinf(a) * 4.8f},
+                                 {ix + cosf(a) * 6.8f, cy + sinf(a) * 6.8f}, br.Get(), 1.5f);
+                }
+            }
+            float valW = std::min(126.0f, MeasureWidth(g_is.fmtSemi13.Get(), t.body) + 8.0f);
+            DrawTextBox(dc, g_is.fmtSemi13.Get(), t.title, D2D1::RectF(q.left + 38.0f, q.top, q.right - valW - 18.0f, q.bottom), fg);
+            DrawTextBox(dc, g_is.fmtSemi13.Get(), t.body, D2D1::RectF(q.right - valW - 14.0f, q.top, q.right - 14.0f, q.bottom), col, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            return;
+        }
         if (t.kind == ToastKind::Notif) {
             D2D1_COLOR_F col = HexCol(t.color);
-            bool hasActions = !t.replyId.empty() || !t.link.empty();
-            float acy = q.top + 34.0f;
+            float acy = q.top + 36.0f;
             float acx = q.left + 36.0f;
             br->SetColor(col);
             dc->FillEllipse(D2D1::Ellipse({acx, acy}, 21.0f, 21.0f), br.Get());
@@ -4634,30 +4877,46 @@ void DrawViewContent(ID2D1DeviceContext* dc, const D2D1_RECT_F& q, ViewKind kind
             DrawTextBox(dc, g_is.fmtSemi13.Get(), t.title, D2D1::RectF(x, q.top + 11.0f, q.right - 22.0f - aw, q.top + 31.0f), fg);
             DrawTextBox(dc, g_is.fmtUi12.Get(), t.body, D2D1::RectF(x, q.top + 32.0f, q.right - 16.0f, q.top + 52.0f), dim);
 
-            if (hasActions) {
-                float cx0 = x;
-                if (!t.replyId.empty()) {
-                    D2D1_RECT_F repB = D2D1::RectF(cx0, q.bottom - 26.0f, cx0 + 78.0f, q.bottom - 6.0f);
-                    D2D1_RECT_F rdB = D2D1::RectF(repB.right + 6.0f, q.bottom - 26.0f, repB.right + 76.0f, q.bottom - 6.0f);
-                    D2D1_RECT_F clsB = D2D1::RectF(rdB.right + 6.0f, q.bottom - 26.0f, rdB.right + 30.0f, q.bottom - 6.0f);
-                    if (interactive) {
-                        g_is.buttons.push_back({"n_reply", repB});
-                        g_is.buttons.push_back({"n_read", rdB});
-                        g_is.buttons.push_back({"toast_close", clsB});
-                    }
-                    DrawMiniChip(dc, repB, L"Ответить", WithAlpha(col, 0.28f), col, fg);
-                    DrawMiniChip(dc, rdB, L"Прочит.", g_is.Soft(26.0f), g_is.Soft(52.0f), fg);
-                    DrawMiniChip(dc, clsB, L"×", g_is.Soft(22.0f), g_is.Soft(44.0f), dim);
-                } else {
-                    D2D1_RECT_F opB = D2D1::RectF(cx0, q.bottom - 26.0f, cx0 + 76.0f, q.bottom - 6.0f);
-                    D2D1_RECT_F clsB = D2D1::RectF(opB.right + 6.0f, q.bottom - 26.0f, opB.right + 30.0f, q.bottom - 6.0f);
-                    if (interactive) {
-                        g_is.buttons.push_back({"n_open", opB});
-                        g_is.buttons.push_back({"toast_close", clsB});
-                    }
-                    DrawMiniChip(dc, opB, L"Открыть", g_is.Soft(30.0f), g_is.Soft(58.0f), fg);
-                    DrawMiniChip(dc, clsB, L"×", g_is.Soft(22.0f), g_is.Soft(44.0f), dim);
+            float cx0 = x;
+            if (!t.replyId.empty()) {
+                D2D1_RECT_F repB = D2D1::RectF(cx0, q.bottom - 26.0f, cx0 + 76.0f, q.bottom - 6.0f);
+                D2D1_RECT_F rdB = D2D1::RectF(repB.right + 6.0f, q.bottom - 26.0f, repB.right + 74.0f, q.bottom - 6.0f);
+                D2D1_RECT_F clsB = D2D1::RectF(rdB.right + 6.0f, q.bottom - 26.0f, rdB.right + 74.0f, q.bottom - 6.0f);
+                if (interactive) {
+                    g_is.buttons.push_back({"n_reply", repB});
+                    g_is.buttons.push_back({"n_read", rdB});
+                    g_is.buttons.push_back({"toast_close", clsB});
                 }
+                DrawMiniChip(dc, repB, L"Ответить", WithAlpha(col, 0.28f), col, fg);
+                DrawMiniChip(dc, rdB, L"Прочит.", g_is.Soft(26.0f), g_is.Soft(52.0f), fg);
+                DrawMiniChip(dc, clsB, L"× Скрыть", g_is.Soft(22.0f), g_is.Soft(48.0f), dim);
+            } else if (!t.copyText.empty()) {
+                D2D1_RECT_F cpB = D2D1::RectF(cx0, q.bottom - 26.0f, cx0 + 90.0f, q.bottom - 6.0f);
+                D2D1_RECT_F opB = D2D1::RectF(cpB.right + 6.0f, q.bottom - 26.0f, cpB.right + 78.0f, q.bottom - 6.0f);
+                D2D1_RECT_F clsB = D2D1::RectF(opB.right + 6.0f, q.bottom - 26.0f, opB.right + 74.0f, q.bottom - 6.0f);
+                if (interactive) {
+                    g_is.buttons.push_back({"n_copy", cpB});
+                    g_is.buttons.push_back({"n_open", opB});
+                    g_is.buttons.push_back({"toast_close", clsB});
+                }
+                DrawMiniChip(dc, cpB, L"Копировать", WithAlpha(col, 0.28f), col, fg);
+                DrawMiniChip(dc, opB, L"Открыть", g_is.Soft(30.0f), g_is.Soft(58.0f), fg);
+                DrawMiniChip(dc, clsB, L"× Скрыть", g_is.Soft(22.0f), g_is.Soft(48.0f), dim);
+            } else if (!t.link.empty()) {
+                D2D1_RECT_F opB = D2D1::RectF(cx0, q.bottom - 26.0f, cx0 + 80.0f, q.bottom - 6.0f);
+                D2D1_RECT_F clsB = D2D1::RectF(opB.right + 6.0f, q.bottom - 26.0f, opB.right + 80.0f, q.bottom - 6.0f);
+                if (interactive) {
+                    g_is.buttons.push_back({"n_open", opB});
+                    g_is.buttons.push_back({"toast_close", clsB});
+                }
+                DrawMiniChip(dc, opB, L"Открыть", WithAlpha(col, 0.25f), col, fg);
+                DrawMiniChip(dc, clsB, L"× Скрыть", g_is.Soft(24.0f), g_is.Soft(48.0f), fg);
+            } else {
+                D2D1_RECT_F clsB = D2D1::RectF(cx0, q.bottom - 26.0f, cx0 + 132.0f, q.bottom - 6.0f);
+                if (interactive) {
+                    g_is.buttons.push_back({"toast_close", clsB});
+                }
+                DrawMiniChip(dc, clsB, L"× Скрыть уведомление", g_is.Soft(26.0f), g_is.Soft(52.0f), fg);
             }
             return;
         }
@@ -5420,7 +5679,14 @@ void ArrangeAndRetarget(const DynamicIslandConfig& cfg, ULONGLONG nowMs) {
 
     RECT monRc{g_is.monLeft, g_is.monTop, g_is.monLeft + g_is.monW, g_is.monTop + g_is.monH};
     const bool inFullscreen = IsForegroundTrueFullscreen(monRc);
-    if (!cfg.enabled || g_manualHidden.load()) {
+    const bool forceOff = !cfg.enabled || g_manualHidden.load();
+    if (forceOff) {
+        g_is.hover = false;
+        g_is.inlineMode = InlineMode::None;
+        g_is.peekKind = ViewKind::None;
+        g_is.toast = ActiveToast{};
+        g_is.swapActive = false;
+        g_is.ripples.clear();
         v.clear();
     } else if (inFullscreen) {
         if (cfg.showInGames) {
@@ -5473,7 +5739,11 @@ void ArrangeAndRetarget(const DynamicIslandConfig& cfg, ULONGLONG nowMs) {
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             if (g_frostEv) SetEvent(g_frostEv);
         }
-        bool isLine = g_lineCollapsed.load() && !expanded && first != ViewKind::Toast && first != ViewKind::NewYear;
+        const bool browserLine = cfg.autoLineInBrowser && !inFullscreen &&
+                                 (nowMs >= g_is.browserLineSuppressUntilMs) && IsForegroundBrowserWindow();
+        bool isLine = (g_lineCollapsed.load() || browserLine) && !expanded &&
+                      (g_is.inlineMode == InlineMode::None) &&
+                      first != ViewKind::Toast && first != ViewKind::NewYear;
         if (isLine) { nextKind = ViewKind::Line; nextBig = 0; }
         else if (first == ViewKind::Toast) { nextKind = ViewKind::Toast; nextBig = 0; }
         else if (first == ViewKind::Music && !expanded && nowMs < g_is.miniMusicUntilMs) { nextKind = ViewKind::Music; nextBig = 2; }
@@ -5484,6 +5754,7 @@ void ArrangeAndRetarget(const DynamicIslandConfig& cfg, ULONGLONG nowMs) {
         else if (th > g_is.spH.to) { g_is.spW.k = 340.0f; g_is.spH.k = 220.0f; }
         else if (th < g_is.spH.to) { g_is.spW.k = 230.0f; g_is.spH.k = 320.0f; }
 
+        g_is.spAlpha.k = 300.0f; g_is.spAlpha.z = 0.84f;
         g_is.spW.to = tw;
         g_is.spH.to = th;
         g_is.spAlpha.to = 1.0f;
@@ -5498,6 +5769,7 @@ void ArrangeAndRetarget(const DynamicIslandConfig& cfg, ULONGLONG nowMs) {
         g_is.wantWp = wx.valid && cfg.showWeather && (first != ViewKind::Weather) && isCompact && !dot;
         g_is.spGlow.to = (nextBig == 1) ? 1.0f : 0.0f;
     } else {
+        g_is.spAlpha.k = 900.0f; g_is.spAlpha.z = 1.0f;
         g_is.spAlpha.to = 0.0f;
         g_is.spW.to = kH;
         g_is.spH.to = kH;
@@ -5714,10 +5986,19 @@ void PressButton(const char* name, float bx, float by, ULONGLONG nowMs) {
         g_is.toast = ActiveToast{};
         OpenShotBytesAsync(std::move(bytes));
         ArrangeAndRetarget(GetDynamicIslandConfigSnapshot(), nowMs);
+    } else if (strcmp(name, "n_copy") == 0) {
+        std::wstring cp = g_is.toast.copyText.empty() ? g_is.toast.body : g_is.toast.copyText;
+        g_is.toast = ActiveToast{};
+        CopyWstringToClipboard(g_islandHwnd, cp);
+        ArrangeAndRetarget(GetDynamicIslandConfigSnapshot(), nowMs);
     } else if (strcmp(name, "n_open") == 0) {
         std::wstring lnk = g_is.toast.link;
         g_is.toast = ActiveToast{};
-        if (!lnk.empty()) ShellExecuteW(nullptr, L"open", lnk.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        if (lnk == L"nexusflow://phone") {
+            if (g_ctrlHwnd) PostMessageW(g_ctrlHwnd, WM_APP_OPEN_SETTINGS, 2, 0);
+        } else if (!lnk.empty()) {
+            ShellExecuteW(nullptr, L"open", lnk.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
         ArrangeAndRetarget(GetDynamicIslandConfigSnapshot(), nowMs);
     } else if (strcmp(name, "n_read") == 0) {
         std::wstring rid = g_is.toast.replyId;
@@ -5815,6 +6096,7 @@ LRESULT CALLBACK IslandWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         g_is.swiping = false;
         if (g_is.viewKind == ViewKind::Line) {
             g_lineCollapsed = false;
+            g_is.browserLineSuppressUntilMs = nowMs + 8000ULL;
             g_is.hover = false;
             ArrangeAndRetarget(GetDynamicIslandConfigSnapshot(), nowMs);
             return 0;
@@ -5882,7 +6164,11 @@ LRESULT CALLBACK IslandWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (clicked.kind == ToastKind::Shot && !clicked.shotBmpBytes.empty()) {
                 OpenShotBytesAsync(std::move(clicked.shotBmpBytes));
             } else if (clicked.kind == ToastKind::Notif && !clicked.link.empty()) {
-                ShellExecuteW(nullptr, L"open", clicked.link.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                if (clicked.link == L"nexusflow://phone") {
+                    if (g_ctrlHwnd) PostMessageW(g_ctrlHwnd, WM_APP_OPEN_SETTINGS, 2, 0);
+                } else {
+                    ShellExecuteW(nullptr, L"open", clicked.link.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                }
             }
             ArrangeAndRetarget(GetDynamicIslandConfigSnapshot(), nowMs);
         } else if (g_is.viewKind == ViewKind::Note && g_is.hover && GetDynamicIslandConfigSnapshot().showQuickTools) {
@@ -5921,9 +6207,16 @@ LRESULT CALLBACK IslandWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (g_is.swiping && (wp & MK_LBUTTON)) {
             POINT pt{}; GetCursorPos(&pt);
             int dy = pt.y - g_is.swipeStart.y, dx = pt.x - g_is.swipeStart.x;
-            if (dy < -18 && std::abs(dy) > std::abs(dx)) {
+            if (g_is.viewKind == ViewKind::Toast && g_is.inlineMode == InlineMode::None &&
+                ((dy < -16 && std::abs(dy) > std::abs(dx)) || std::abs(dx) > 34)) {
+                g_is.swiping = false;
+                g_is.toast = ActiveToast{};
+                AddRipple(true, lx, ly, HexCol(0x94A3B8));
+                ArrangeAndRetarget(GetDynamicIslandConfigSnapshot(), nowMs);
+            } else if (dy < -18 && std::abs(dy) > std::abs(dx)) {
                 g_is.swiping = false;
                 g_lineCollapsed = true;
+                g_is.browserLineSuppressUntilMs = 0;
                 g_is.hover = false;
                 g_is.peekKind = ViewKind::None;
                 ArrangeAndRetarget(GetDynamicIslandConfigSnapshot(), nowMs);
@@ -5973,8 +6266,8 @@ LRESULT CALLBACK IslandWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, hwnd, nullptr);
             DestroyMenu(menu);
             if (cmd == 1 && g_ctrlHwnd) PostMessageW(g_ctrlHwnd, WM_APP_OPEN_SETTINGS, 2, 0);
-            else if (cmd == 2) { g_lineCollapsed = !line; g_is.hover = false; ArrangeAndRetarget(GetDynamicIslandConfigSnapshot(), nowMs); }
-            else if (cmd == 3) { g_manualHidden = true; }
+            else if (cmd == 2) { g_lineCollapsed = !line; g_is.browserLineSuppressUntilMs = 0; g_is.hover = false; ArrangeAndRetarget(GetDynamicIslandConfigSnapshot(), nowMs); }
+            else if (cmd == 3) { g_manualHidden = true; g_is.hover = false; g_is.inlineMode = InlineMode::None; ArrangeAndRetarget(GetDynamicIslandConfigSnapshot(), nowMs); }
             else if (cmd == 21) { PostMessageW(hwnd, WM_HOTKEY, kHotkeyTranslateId, 0); }
             else if (cmd == 22) { BeginInlineInput(InlineMode::Note, L"", L"", g_is.pinnedNote, nowMs); }
             else if (cmd == 23) {
@@ -6206,12 +6499,32 @@ void PollIslandSensors(const DynamicIslandConfig& cfg, ULONGLONG nowMs) {
             NoteToast n = std::move(g_senseNotes.front());
             g_senseNotes.pop_front();
             ActiveToast t;
-            t.app = n.app; t.title = n.title; t.body = n.body; t.link = n.link; t.replyId = n.replyId; t.color = n.color;
+            t.app = n.app; t.title = n.title; t.body = n.body; t.link = n.link; t.replyId = n.replyId; t.copyText = n.copyText; t.color = n.color;
             LogNotifDiag(L"[ISLAND] ShowToast app=" + t.app + L" title=" + t.title);
             ShowToast(ToastKind::Notif, 5500ULL, std::move(t), nowMs);
             AddRipple(false, 0, 0, HexCol(n.color));
         } else if (!cfg.showNotifications) {
             g_senseNotes.clear();
+        }
+    }
+    if (g_is.inlineMode == InlineMode::None) {
+        PendingSettingToast stToast;
+        bool hasSetting = false;
+        {
+            std::lock_guard<std::mutex> lock(g_settingMtx);
+            if (g_settingToast.pending) {
+                stToast = std::move(g_settingToast);
+                g_settingToast.pending = false;
+                hasSetting = true;
+            }
+        }
+        if (hasSetting && cfg.enabled && !g_manualHidden.load()) {
+            ActiveToast t;
+            t.title = stToast.label;
+            t.body = stToast.valueText;
+            t.flag = stToast.isSaved;
+            ShowToast(ToastKind::Setting, stToast.isSaved ? 2800ULL : 2100ULL, std::move(t), nowMs);
+            AddRipple(false, 0, 0, HexCol(stToast.isSaved ? kColGreen : kColSky));
         }
     }
     if (cfg.showQuickTools && g_is.inlineMode == InlineMode::None) {
@@ -6404,12 +6717,27 @@ DWORD WINAPI IslandThreadProc(LPVOID) {
                     ActiveToast t; t.value01 = g_volScalar; t.muted = false;
                     ShowToast(ToastKind::Volume, 1800ULL, std::move(t), GetTickCount64());
                 }
-            } else if (msg.message == WM_APP_ISLAND_PHONE || msg.message == WM_APP_ISLAND_TR) {
+            } else if (msg.message == WM_APP_ISLAND_PHONE || msg.message == WM_APP_ISLAND_TR || msg.message == WM_APP_ISLAND_SETTING) {
                 forcePoll = true;
             } else if (msg.message == WM_APP_ISLAND_TOGGLE) {
                 bool wasHidden = g_manualHidden.load();
-                g_manualHidden = !wasHidden;
+                bool nextHidden = (msg.wParam == 1) ? (msg.lParam != 0) : !wasHidden;
+                g_manualHidden = nextHidden;
+                if (!nextHidden && wasHidden) {
+                    ActiveToast t;
+                    ShowToast(ToastKind::IslandOn, 1500ULL, std::move(t), GetTickCount64());
+                }
+                forcePoll = true;
+            } else if (msg.message == WM_APP_ISLAND_LINE) {
+                if (g_manualHidden.load()) g_manualHidden = false;
+                bool nextLine = !g_lineCollapsed.load();
+                g_lineCollapsed = nextLine;
+                g_is.browserLineSuppressUntilMs = nextLine ? 0 : (GetTickCount64() + 8000ULL);
+                g_is.hover = false;
+                g_is.peekKind = ViewKind::None;
+                forcePoll = true;
             } else if (msg.message == WM_APP_ISLAND_CFG && g_islandHwnd) {
+                forcePoll = true;
                 UnregisterHotKey(g_islandHwnd, kHotkeyId);
                 UnregisterHotKey(g_islandHwnd, kHotkeyLineId);
                 UnregisterHotKey(g_islandHwnd, kHotkeyStretchId);
@@ -6475,7 +6803,10 @@ DWORD WINAPI IslandThreadProc(LPVOID) {
             if (g_is.peekKind != ViewKind::None && now >= g_is.peekUntilMs) { g_is.peekKind = ViewKind::None; ArrangeAndRetarget(cfg, now); anim = true; }
             if (g_is.miniMusicUntilMs > 0 && now >= g_is.miniMusicUntilMs) { g_is.miniMusicUntilMs = 0; ArrangeAndRetarget(cfg, now); anim = true; }
 
-            if (g_is.viewKind == ViewKind::None && g_is.spAlpha.x <= 0.01f && !anim) {
+            const bool wantForceOff = !cfg.enabled || g_manualHidden.load();
+            if (g_is.viewKind == ViewKind::None &&
+                (g_is.spAlpha.x <= 0.025f || (wantForceOff && g_is.spAlpha.x <= 0.06f) || (!anim && g_is.spAlpha.x <= 0.01f))) {
+                g_is.spAlpha.Jump(0.0f);
                 g_is.shown = false;
                 UpdateIslandWindowRegion(nullptr, false);
                 if (g_is.specAcquired) { ReleaseAudioSpectrum(); g_is.specAcquired = false; }
@@ -6549,10 +6880,13 @@ void StopDynamicIsland() {
 }
 
 void ApplyDynamicIslandConfig(const DynamicIslandConfig& cfg) {
+    bool turnedOn = false;
     {
         std::lock_guard<std::mutex> lock(g_cfgMtx);
+        turnedOn = (!g_cfg.enabled && cfg.enabled);
         g_cfg = cfg;
     }
+    if (turnedOn) g_manualHidden = false;
     if (g_threadId) PostThreadMessageW(g_threadId, WM_APP_ISLAND_CFG, 0, 0);
 }
 
@@ -6585,6 +6919,7 @@ DynamicIslandConfig LoadDynamicIslandConfigFromApp() {
     c.followAppTheme = bVal(L"islandFollowTheme", true);
     c.hotkeyEnabled = bVal(L"islandHotkey", true);
     c.showInGames = bVal(L"islandInGames", false);
+    c.autoLineInBrowser = bVal(L"islandBrowserLine", true);
     c.showMusic = bVal(L"islandMusic", true);
     c.showVolume = bVal(L"islandVolume", true);
     c.showClipboard = bVal(L"islandClipboard", true);
@@ -6615,6 +6950,7 @@ void SaveDynamicIslandConfigToApp(const DynamicIslandConfig& c) {
     AppSetStringSetting(L"islandFollowTheme", c.followAppTheme ? L"1" : L"0");
     AppSetStringSetting(L"islandHotkey", c.hotkeyEnabled ? L"1" : L"0");
     AppSetStringSetting(L"islandInGames", c.showInGames ? L"1" : L"0");
+    AppSetStringSetting(L"islandBrowserLine", c.autoLineInBrowser ? L"1" : L"0");
     AppSetStringSetting(L"islandMusic", c.showMusic ? L"1" : L"0");
     AppSetStringSetting(L"islandVolume", c.showVolume ? L"1" : L"0");
     AppSetStringSetting(L"islandClipboard", c.showClipboard ? L"1" : L"0");
@@ -6640,22 +6976,140 @@ void NotifyIslandVolume(float volume01, const std::wstring& appName) {
     if (g_threadId) PostThreadMessageW(g_threadId, WM_APP_ISLAND_VOL, 0, 0);
 }
 
-void NotifyIslandPhoneNotification(const std::wstring& app, const std::wstring& title, const std::wstring& body, const std::wstring& replyId) {
+void NotifyIslandPhoneNotification(const std::wstring& app, const std::wstring& title, const std::wstring& body, const std::wstring& replyId, const std::wstring& link, const std::wstring& copyText) {
     LogNotifDiag(L"[ISLAND_PHONE] app=" + app + L" title=" + title + L" reply=" + (replyId.empty() ? L"0" : L"1"));
+    const std::wstring effApp = app.empty() ? L"Телефон" : app;
+    const std::wstring effTitle = title.empty() ? effApp : title;
+    RecordNotifStat(L"Телефон", effApp, effTitle, body, 0x32D74B);
     {
         std::lock_guard<std::mutex> lock(g_senseMtx);
         if (g_senseNotes.size() >= 16) g_senseNotes.pop_front();
         NoteToast nt;
-        nt.app = app.empty() ? L"Телефон" : app;
-        nt.title = title.empty() ? nt.app : title;
+        nt.app = effApp;
+        nt.title = effTitle;
         nt.body = body;
         nt.replyId = replyId;
+        nt.link = link;
+        nt.copyText = copyText;
         nt.color = 0x32D74B; // crisp phone emerald badge
         g_senseNotes.push_back(std::move(nt));
     }
     if (g_threadId) PostThreadMessageW(g_threadId, WM_APP_ISLAND_PHONE, 0, 0);
 }
 
+void NotifyIslandSettingChange(const std::wstring& label, const std::wstring& valueText, bool isSaved) {
+    {
+        std::lock_guard<std::mutex> lock(g_settingMtx);
+        g_settingToast.label = label;
+        g_settingToast.valueText = valueText;
+        g_settingToast.isSaved = isSaved;
+        g_settingToast.pending = true;
+    }
+    if (g_threadId) PostThreadMessageW(g_threadId, WM_APP_ISLAND_SETTING, 0, 0);
+}
+
 void ToggleDynamicIslandVisibility() {
     if (g_threadId) PostThreadMessageW(g_threadId, WM_APP_ISLAND_TOGGLE, 0, 0);
+}
+
+void SetDynamicIslandManuallyHidden(bool hidden) {
+    g_manualHidden = hidden;
+    if (g_threadId) PostThreadMessageW(g_threadId, WM_APP_ISLAND_TOGGLE, 1, hidden ? 1 : 0);
+}
+
+bool IsDynamicIslandManuallyHidden() {
+    return g_manualHidden.load();
+}
+
+bool IsDynamicIslandLineCollapsed() {
+    return g_lineCollapsed.load();
+}
+
+void ToggleDynamicIslandLineMode() {
+    if (g_threadId) PostThreadMessageW(g_threadId, WM_APP_ISLAND_LINE, 0, 0);
+}
+
+IslandNotifStatsSnapshot GetIslandNotifStats() {
+    SYSTEMTIME st{};
+    std::wstring dateIso = CurrentDateIsoLocal(&st);
+    IslandNotifStatsSnapshot snap;
+    wchar_t dRu[32]{};
+    swprintf_s(dRu, L"%02d.%02d.%04d", st.wDay, st.wMonth, st.wYear);
+    snap.dateStr = dRu;
+
+    std::lock_guard<std::mutex> lock(g_notifStatMtx);
+    EnsureNotifStatsLoadedLocked(dateIso);
+
+    std::unordered_map<std::wstring, IslandNotifSourceStat> srcMap;
+    std::unordered_map<std::wstring, int> senderMap;
+
+    for (const auto& e : g_notifStatLog) {
+        if (e.dateIso != dateIso) continue;
+        ++snap.totalToday;
+        if (e.origin == L"Телефон") ++snap.phoneToday;
+        else ++snap.pcToday;
+
+        int hr = std::clamp<int>(e.st.wHour, 0, 23);
+        ++snap.hourlyCounts[hr];
+
+        std::wstring skey = e.origin + L"\x1F" + e.app;
+        auto& ss = srcMap[skey];
+        if (ss.app.empty()) {
+            ss.app = e.app;
+            ss.origin = e.origin;
+            ss.color = e.color;
+        }
+        ++ss.count;
+
+        if (!e.sender.empty()) {
+            ++senderMap[e.sender];
+        }
+    }
+
+    for (int h = 0; h < 24; ++h) {
+        if (snap.hourlyCounts[h] > snap.peakHourCount) {
+            snap.peakHourCount = snap.hourlyCounts[h];
+            snap.peakHour = h;
+        }
+    }
+
+    snap.sources.reserve(srcMap.size());
+    for (auto& kv : srcMap) snap.sources.push_back(std::move(kv.second));
+    std::sort(snap.sources.begin(), snap.sources.end(), [](const IslandNotifSourceStat& a, const IslandNotifSourceStat& b) {
+        return a.count > b.count;
+    });
+    if (!snap.sources.empty()) {
+        snap.topApp = snap.sources[0].app + L" (" + snap.sources[0].origin + L")";
+        snap.topAppCount = snap.sources[0].count;
+    }
+
+    for (const auto& kv : senderMap) {
+        if (kv.second > snap.topSenderCount) {
+            snap.topSenderCount = kv.second;
+            snap.topSender = kv.first;
+        }
+    }
+
+    snap.recent.reserve(g_notifStatLog.size());
+    for (auto it = g_notifStatLog.rbegin(); it != g_notifStatLog.rend(); ++it) {
+        IslandNotifEntry out;
+        out.timeStr = it->timeHmS;
+        out.dateStr = it->dateIso;
+        out.origin = it->origin;
+        out.app = it->app;
+        out.sender = it->sender;
+        out.body = it->body;
+        out.color = it->color;
+        snap.recent.push_back(std::move(out));
+    }
+    return snap;
+}
+
+void ClearIslandNotifStats() {
+    std::wstring dateIso = CurrentDateIsoLocal();
+    std::lock_guard<std::mutex> lock(g_notifStatMtx);
+    g_notifStatLoaded = true;
+    g_notifStatDateIso = dateIso;
+    g_notifStatLog.clear();
+    DeleteFileW(NotifStatsFilePath().c_str());
 }

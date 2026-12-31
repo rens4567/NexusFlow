@@ -23,7 +23,7 @@
 //   * NexusUI            - cached GPU brushes, zero-lag D2D rendering, smooth animations
 // ---------------------------------------------------------------------------
 
-enum class AppPage { Settings, TaskbarEditor, CursorsPage, SelectionPage, About, Devs, Memory };
+enum class AppPage { Settings, TaskbarEditor, CursorsPage, SelectionPage, NotifStats, About, Devs, Memory };
 
 namespace NexusTheme {
 
@@ -320,6 +320,56 @@ struct CursorPackEntry {
     bool active = false;
 };
 
+struct PhoneTransferUiInfo {
+    bool autoAcceptFiles = false;
+    std::wstring receiveDir;
+    std::wstring lastReceivedText;
+    std::wstring lastReceivedFilePath;
+    std::wstring lastTransferStatus;
+    bool hasPendingOffer = false;
+    std::wstring pendingOfferName;
+    uint64_t pendingOfferBytes = 0;
+    bool xferActive = false;
+    bool xferUpload = false;
+    std::wstring xferName;
+    uint64_t xferDone = 0;
+    uint64_t xferTotal = 0;
+    double xferMbps = 0.0;
+};
+
+struct NotifStatEntryUi {
+    std::wstring timeStr;
+    std::wstring dateStr;
+    std::wstring origin;
+    std::wstring app;
+    std::wstring sender;
+    std::wstring body;
+    uint32_t color = 0x38BDF8;
+};
+
+struct NotifSourceStatUi {
+    std::wstring app;
+    std::wstring origin;
+    int count = 0;
+    uint32_t color = 0x38BDF8;
+};
+
+struct NotifStatsUiInfo {
+    std::wstring dateStr;
+    int totalToday = 0;
+    int phoneToday = 0;
+    int pcToday = 0;
+    std::wstring topApp;
+    int topAppCount = 0;
+    std::wstring topSender;
+    int topSenderCount = 0;
+    int peakHour = -1;
+    int peakHourCount = 0;
+    std::array<int, 24> hourlyCounts{};
+    std::vector<NotifSourceStatUi> sources;
+    std::vector<NotifStatEntryUi> recent;
+};
+
 struct NexusSettingsData {
     // Appearance
     int themeId = 1;
@@ -431,6 +481,7 @@ struct NexusSettingsData {
     bool weatherCityChosen = true;
     bool islandHotkey = true;   // Ctrl+Alt+I
     bool islandInGames = false; // Show full Dynamic Island over fullscreen games
+    bool islandBrowserLine = true; // Auto-collapse to line in browsers & pop out on notifications
     bool islandMusic = true;
     bool islandVolume = true;
     bool islandClipboard = true;
@@ -454,10 +505,13 @@ struct NexusSettingsData {
     bool glassUiBackdrop = true;
     int  stretchCompMode = 0; // 0=auto, 1=force 4:3->16:9 (0.75x), 2=off (1:1)
 
-    // Phone Wi-Fi Notifications Bridge (Dynamic Island)
+    // Phone Wi-Fi Notifications Bridge & Transfer (Dynamic Island)
     bool phoneBridgeEnabled = true;
     bool phoneRemotePower = true;
+    bool phoneAutoAcceptFiles = false;
     std::wstring phonePairCode;
+    std::wstring phoneReceiveDir;
+    std::wstring phoneSendText;
 
     // Windows Selection Color (dedicated Selection section)
     std::wstring selectionColor = L"0 120 215";
@@ -514,7 +568,21 @@ public:
         ToggleNvidiaStretchRes,
         PairPhoneNow,
         UnpairPhoneNow,
-        ApplyPhoneNow
+        ApplyPhoneNow,
+        ApplyPhoneFileSettingsNow,
+        BrowsePhoneReceiveDirNow,
+        OpenPhoneReceiveDirNow,
+        SendClipboardTextToPhoneNow,
+        SendCustomTextToPhoneNow,
+        CopyPhoneReceivedTextNow,
+        SendFileToPhoneNow,
+        AcceptPhoneFileNow,
+        RejectPhoneFileNow,
+        OpenLastReceivedFileNow,
+        ToggleIslandVisibilityNow,
+        ToggleIslandLineNow,
+        OpenNotifStatsPage,
+        ClearNotifStatsNow
     };
 
     NexusUI() = default;
@@ -555,6 +623,9 @@ public:
     void SetTaskbarWidgetSummary(const std::wstring& summary);
     void SetWeatherSearchInfo(const std::wstring& info);
     void SetPhoneBridgeInfo(const std::wstring& status, bool connected);
+    void SetPhoneTransferInfo(const PhoneTransferUiInfo& info);
+    void SetIslandRuntimeState(bool manuallyHidden, bool lineCollapsed);
+    void SetNotifStatsInfo(const NotifStatsUiInfo& stats);
     void SetActionCallback(std::function<void(ActionId)> cb) { actionCallback_ = std::move(cb); }
 
     static int AnimationStyleCount();
@@ -606,6 +677,7 @@ private:
     float MaxScrollForCursors() const;
     float MaxScrollForAbout() const;
     float MaxScrollForFestive() const;
+    float MaxScrollForNotifStats() const;
     void ClampScroll();
 
     std::wstring* FocusedStringPtr();
@@ -652,6 +724,7 @@ private:
     void DrawFestiveTab();
     void DrawSystemTab();
     void DrawTaskbarEditorUI();
+    void DrawNotifStatsUI();
     void DrawDevsUI();
     void DrawMemoryUI();
     void DrawAboutUI();
@@ -713,6 +786,8 @@ private:
     float scrollAboutTarget_ = 0.0f;
     float scrollFestive_ = 0.0f;
     float scrollFestiveTarget_ = 0.0f;
+    float scrollNotifStats_ = 0.0f;
+    float scrollNotifStatsTarget_ = 0.0f;
     float hoverX_ = -1.0f;
     float hoverY_ = -1.0f;
     float clientW_ = 980.0f;
@@ -733,9 +808,13 @@ private:
     std::array<bool, 16> accOpen_{};
     std::array<float, 16> accAnim_{};
 
-    std::array<float, 64> toggleAnim_{};
+    std::array<float, 66> toggleAnim_{};
     bool animating_ = false;
     bool nyMusicPlaying_ = false;
+    bool islandManuallyHidden_ = false;
+    bool islandLineCollapsed_ = false;
+    int notifFilterMode_ = 0;
+    NotifStatsUiInfo notifStats_{};
 
     bool styleDropdownOpen_ = false;
     int styleDropdownHover_ = -1;
@@ -756,5 +835,6 @@ private:
     std::wstring weatherSearchInfo_;
     std::wstring phoneBridgeStatus_ = L"Не подключён (введите код с телефона)";
     bool phoneBridgeConnected_ = false;
+    PhoneTransferUiInfo phoneTransfer_;
     bool dirty_ = false;
 };

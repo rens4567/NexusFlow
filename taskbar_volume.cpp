@@ -1255,11 +1255,11 @@ struct TaskbarSharedCfg {
 };
 #pragma pack(pop)
 
-constexpr wchar_t kTaskbarCfgMapName[] = L"Local\\NexusFlow_TaskbarCfg_v2";
+constexpr wchar_t kTaskbarCfgMapName[] = L"Local\\NexusFlow_TaskbarCfg_v3";
 constexpr uint32_t kTaskbarCfgMagic = 0x4E465442u;
-// {8C95E32F-AD4B-4E60-B234-9F8E7D6C5B4A}
+// {9D06F43A-BE5C-4F71-C345-AF9F8E7D6C5B}
 constexpr CLSID CLSID_NexusTaskbarTAP = {
-    0x8C95E32F, 0xAD4B, 0x4E60, {0xB2, 0x34, 0x9F, 0x8E, 0x7D, 0x6C, 0x5B, 0x4A}
+    0x9D06F43A, 0xBE5C, 0x4F71, {0xC3, 0x45, 0xAF, 0x9F, 0x8E, 0x7D, 0x6C, 0x5B}
 };
 
 HANDLE g_tbCfgMap = nullptr;
@@ -1277,26 +1277,21 @@ int StyleNameToCode(const std::wstring& s) {
     if (s == L"newyear") return 5;
     if (s == L"nothing") return 6;
     if (s == L"theme") return 7;
-    if (s == L"docklike") return 8;
-    if (s == L"tiles") return 9;
-    if (s == L"bubbles") return 10;
     return 0;
 }
 
-bool IsPersistentAllAppsStyle(const std::wstring& s) {
-    return (s == L"docklike" || s == L"tiles" || s == L"bubbles");
-}
-
 void EnsureTaskbarSharedMap() {
-    // Gracefully silence any legacy v1 TAP if Explorer is still hosting it
-    if (HANDLE legacy = OpenFileMappingW(FILE_MAP_WRITE, FALSE, L"Local\\NexusFlow_TaskbarCfg_v1")) {
-        if (auto* lv = static_cast<TaskbarSharedCfg*>(MapViewOfFile(legacy, FILE_MAP_WRITE, 0, 0, sizeof(TaskbarSharedCfg)))) {
-            lv->style = 0;
-            lv->maximized = 0;
-            lv->seq += 2;
-            UnmapViewOfFile(lv);
+    // Gracefully silence any previous v1/v2 TAP still hosted in Explorer
+    for (const wchar_t* legacyName : {L"Local\\NexusFlow_TaskbarCfg_v1", L"Local\\NexusFlow_TaskbarCfg_v2"}) {
+        if (HANDLE legacy = OpenFileMappingW(FILE_MAP_WRITE, FALSE, legacyName)) {
+            if (auto* lv = static_cast<TaskbarSharedCfg*>(MapViewOfFile(legacy, FILE_MAP_WRITE, 0, 0, sizeof(TaskbarSharedCfg)))) {
+                lv->style = 0;
+                lv->maximized = 0;
+                lv->seq += 2;
+                UnmapViewOfFile(lv);
+            }
+            CloseHandle(legacy);
         }
-        CloseHandle(legacy);
     }
     if (g_tbCfgView) return;
     if (!g_tbCfgMap) {
@@ -1431,7 +1426,7 @@ void ClearLegacyWin11DwmStateOnce(DWORD explorerPid) {
 void EnsureWin11XamlTapAttached(DWORD explorerPid) {
     if (!explorerPid) return;
     wchar_t mtxName[64]{};
-    _snwprintf_s(mtxName, _TRUNCATE, L"Local\\NexusFlow_TapAlive_v2_%lu", explorerPid);
+    _snwprintf_s(mtxName, _TRUNCATE, L"Local\\NexusFlow_TapAlive_v3_%lu", explorerPid);
     if (HANDLE alive = OpenMutexW(SYNCHRONIZE, FALSE, mtxName)) {
         CloseHandle(alive);
         g_attachedExplorerPid = explorerPid;
@@ -1557,7 +1552,7 @@ void ApplyStyleToTrayHwnd(HWND h, const std::wstring& style, int opacityPct, boo
     if (!pSetComp) return;
 
     std::wstring effective = style;
-    if (dynamicMode && effective != L"default" && !IsPersistentAllAppsStyle(effective) && IsMonitorMaximized(h)) {
+    if (dynamicMode && effective != L"default" && IsMonitorMaximized(h)) {
         effective = L"default";
     }
 
@@ -1625,15 +1620,6 @@ void ApplyStyleToTrayHwnd(HWND h, const std::wstring& style, int opacityPct, boo
         policy.AccentFlags = 2;
         BYTE opAlpha = static_cast<BYTE>(180 + std::lround((clampedOp / 100.0f) * 75.0f));
         policy.GradientColor = (static_cast<DWORD>(opAlpha) << 24) | bgr;
-    } else if (effective == L"docklike") {
-        policy.AccentState = 4; // ACCENT_ENABLE_ACRYLICBLURBEHIND
-        policy.AccentFlags = 2;
-        BYTE dockA = static_cast<BYTE>(195 + std::lround((clampedOp / 100.0f) * 45.0f));
-        policy.GradientColor = (static_cast<DWORD>(dockA) << 24) | 0x00161412u;
-    } else if (effective == L"tiles" || effective == L"bubbles") {
-        policy.AccentState = 2; // ACCENT_ENABLE_TRANSPARENTGRADIENT
-        policy.AccentFlags = 2;
-        policy.GradientColor = 0x02121014u;
     } else if (effective == L"newyear") {
         policy.AccentState = 4; // ACCENT_ENABLE_ACRYLICBLURBEHIND with winter pine-sapphire tint
         policy.AccentFlags = 2;
@@ -1689,7 +1675,7 @@ void ApplyTaskbarAppearanceAll(bool forceReset = false) {
 
         EnsureTaskbarSharedMap();
         bool anyMaximized = false;
-        if (dynamicMode && style != L"default" && !IsPersistentAllAppsStyle(style)) {
+        if (dynamicMode && style != L"default") {
             if (mainTray && IsMonitorMaximized(mainTray)) anyMaximized = true;
             if (!anyMaximized) {
                 for (HWND h = FindWindowExW(nullptr, nullptr, L"Shell_SecondaryTrayWnd", nullptr); h;

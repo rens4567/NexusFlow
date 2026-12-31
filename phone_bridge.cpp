@@ -6,6 +6,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
+#include <shlobj.h>
 
 #include <algorithm>
 #include <atomic>
@@ -16,6 +17,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #pragma comment(lib, "ws2_32.lib")
@@ -48,6 +50,27 @@ ULONGLONG g_lastProbeMs = 0;
 int g_pairBurstLeft = 0;
 std::wstring g_pendingPairCode;
 std::deque<std::string> g_txLines;
+
+std::atomic<bool> g_autoAcceptFiles{false};
+std::wstring g_receiveDir;
+std::wstring g_lastReceivedText;
+std::wstring g_lastSentText;
+std::wstring g_lastReceivedFilePath;
+std::wstring g_lastTransferStatus;
+PhoneTransferOffer g_pendingOffer;
+PhoneTransferProgress g_xferProgress;
+
+struct OutboundXfer {
+    std::string id;
+    bool isFile = false;
+    std::wstring name;
+    std::wstring filePath;
+    std::string textUtf8;
+    uint64_t totalBytes = 0;
+    ULONGLONG createdMs = 0;
+};
+std::unordered_map<std::string, OutboundXfer> g_outXfers;
+std::atomic<uint64_t> g_xferSeq{1};
 
 void LogBridgeDiag(const std::wstring& line) {
     static std::mutex s_logMtx;
@@ -310,6 +333,419 @@ struct ClientConn {
     ULONGLONG lastRxMs = 0;
 };
 
+void EnsureDirRecursiveW(const std::wstring& dir) {
+    if (dir.empty()) return;
+    for (size_t i = 0; i < dir.size(); ++i) {
+        if ((dir[i] == L'\\' || dir[i] == L'/') && i > 2) {
+            CreateDirectoryW(dir.substr(0, i).c_str(), nullptr);
+        }
+    }
+    CreateDirectoryW(dir.c_str(), nullptr);
+}
+
+std::wstring ResolveReceiveDirLocked() {
+    if (!g_receiveDir.empty()) {
+        EnsureDirRecursiveW(g_receiveDir);
+        return g_receiveDir;
+    }
+    std::wstring base = GetDefaultPhoneReceiveDir();
+    EnsureDirRecursiveW(base);
+    return base;
+}
+
+std::wstring SanitizeTransferFileName(const std::wstring& raw) {
+    std::wstring s = raw;
+    size_t sl = s.find_last_of(L"\\/");
+    if (sl != std::wstring::npos) s = s.substr(sl + 1);
+    for (auto& ch : s) {
+        if (ch < 32 || wcschr(L"\\/:*?\"<>|", ch)) ch = L'_';
+    }
+    while (!s.empty() && (s.front() == L'.' || s.front() == L' ')) s.erase(s.begin());
+    while (!s.empty() && (s.back() == L'.' || s.back() == L' ')) s.pop_back();
+    if (s.empty() || s == L"." || s == L"..") s = L"file_from_phone.bin";
+    return s;
+}
+
+std::wstring MakeUniqueDestPath(const std::wstring& dir, const std::wstring& fileName) {
+    std::wstring clean = SanitizeTransferFileName(fileName);
+    std::wstring candidate = dir + L"\\" + clean;
+    if (GetFileAttributesW(candidate.c_str()) == INVALID_FILE_ATTRIBUTES) return candidate;
+    size_t dot = clean.find_last_of(L'.');
+    std::wstring stem = (dot == std::wstring::npos) ? clean : clean.substr(0, dot);
+    std::wstring ext = (dot == std::wstring::npos) ? L"" : clean.substr(dot);
+    for (int n = 2; n < 10000; ++n) {
+        std::wstring alt = dir + L"\\" + stem + L" (" + std::to_wstring(n) + L")" + ext;
+        if (GetFileAttributesW(alt.c_str()) == INVALID_FILE_ATTRIBUTES) return alt;
+    }
+    return dir + L"\\" + stem + L"_" + std::to_wstring(GetTickCount64()) + ext;
+}
+
+std::wstring FormatByteSizeW(uint64_t bytes) {
+    wchar_t buf[64]{};
+    if (bytes < 1024ULL) {
+        _snwprintf_s(buf, _TRUNCATE, L"%llu Б", static_cast<unsigned long long>(bytes));
+    } else if (bytes < 1024ULL * 1024ULL) {
+        _snwprintf_s(buf, _TRUNCATE, L"%.1f КБ", bytes / 1024.0);
+    } else if (bytes < 1024ULL * 1024ULL * 1024ULL) {
+        _snwprintf_s(buf, _TRUNCATE, L"%.1f МБ", bytes / 1048576.0);
+    } else {
+        _snwprintf_s(buf, _TRUNCATE, L"%.2f ГБ", bytes / 1073741824.0);
+    }
+    return buf;
+}
+
+bool CopyTextToWindowsClipboard(const std::wstring& text) {
+    if (text.empty()) return false;
+    for (int attempt = 0; attempt < 6; ++attempt) {
+        if (OpenClipboard(nullptr)) {
+            EmptyClipboard();
+            size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+            HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, bytes);
+            if (hg) {
+                void* p = GlobalLock(hg);
+                if (p) {
+                    memcpy(p, text.data(), bytes);
+                    GlobalUnlock(hg);
+                    SetClipboardData(CF_UNICODETEXT, hg);
+                } else {
+                    GlobalFree(hg);
+                }
+            }
+            CloseClipboard();
+            return true;
+        }
+        Sleep(12);
+    }
+    return false;
+}
+
+std::wstring BuildTextSnippet(const std::wstring& text) {
+    std::wstring sn;
+    sn.reserve(120);
+    for (wchar_t c : text) {
+        if (c == L'\r' || c == L'\n' || c == L'\t') {
+            if (!sn.empty() && sn.back() != L' ') sn.push_back(L' ');
+        } else {
+            sn.push_back(c);
+        }
+        if (sn.size() >= 92) {
+            sn += L"…";
+            break;
+        }
+    }
+    return sn;
+}
+
+std::string MakeNextXferId() {
+    uint64_t seq = g_xferSeq.fetch_add(1);
+    char buf[48]{};
+    _snprintf_s(buf, _TRUNCATE, "xf_%llu_%lu", static_cast<unsigned long long>(seq), GetTickCount());
+    return buf;
+}
+
+void ConfigureHighSpeedStreamSocket(SOCKET s) {
+    u_long nb = 0;
+    ioctlsocket(s, FIONBIO, &nb);
+    BOOL nodelay = TRUE;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+    int rcvBuf = 1048576;
+    int sndBuf = 1048576;
+    setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&rcvBuf), sizeof(rcvBuf));
+    setsockopt(s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&sndBuf), sizeof(sndBuf));
+    DWORD timeoutMs = 30000;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeoutMs), sizeof(timeoutMs));
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeoutMs), sizeof(timeoutMs));
+}
+
+bool SendAllRaw(SOCKET s, const char* data, size_t len) {
+    size_t sent = 0;
+    while (sent < len && !g_stopping.load()) {
+        int chunk = static_cast<int>(std::min<size_t>(len - sent, 262144));
+        int n = send(s, data + sent, chunk, 0);
+        if (n <= 0) return false;
+        sent += static_cast<size_t>(n);
+    }
+    return sent == len;
+}
+
+void HandleXferPutWorker(SOCKET s, std::string headerLine, std::string initialTail) {
+    // Format: XFER_PUT|<token>|<TEXT|FILE>|<byteLen>|<extra1>|<titleOrName>
+    while (!headerLine.empty() && (headerLine.back() == '\r' || headerLine.back() == '\n')) headerLine.pop_back();
+    auto parts = SplitPipeFields(headerLine, 6);
+    std::string expectedToken;
+    {
+        std::lock_guard<std::mutex> lock(g_stateMtx);
+        expectedToken = WToUtf8(g_pairToken);
+    }
+    if (parts.size() < 6 || expectedToken.empty() || parts[1] != expectedToken) {
+        const char err[] = "XFER_ERR|AUTH\n";
+        send(s, err, sizeof(err) - 1, 0);
+        closesocket(s);
+        return;
+    }
+
+    ConfigureHighSpeedStreamSocket(s);
+    const std::string& kind = parts[2];
+    uint64_t totalBytes = 0;
+    try { totalBytes = std::stoull(parts[3]); } catch (...) { totalBytes = 0; }
+    const std::string& extra1 = parts[4];
+    const std::wstring titleOrName = Utf8ToW(parts[5]);
+
+    if (kind == "TEXT") {
+        if (totalBytes > 16ULL * 1024ULL * 1024ULL) {
+            const char err[] = "XFER_ERR|TOO_LARGE\n";
+            send(s, err, sizeof(err) - 1, 0);
+            closesocket(s);
+            return;
+        }
+        std::string payload;
+        payload.reserve(static_cast<size_t>(totalBytes));
+        if (!initialTail.empty()) {
+            size_t take = std::min<size_t>(initialTail.size(), static_cast<size_t>(totalBytes));
+            payload.append(initialTail.data(), take);
+        }
+        std::vector<char> buf(65536);
+        while (payload.size() < totalBytes && !g_stopping.load()) {
+            int want = static_cast<int>(std::min<size_t>(buf.size(), static_cast<size_t>(totalBytes - payload.size())));
+            int r = recv(s, buf.data(), want, 0);
+            if (r <= 0) break;
+            payload.append(buf.data(), static_cast<size_t>(r));
+        }
+        if (payload.size() == totalBytes) {
+            const char ok[] = "XFER_OK\n";
+            SendAllRaw(s, ok, sizeof(ok) - 1);
+            std::wstring textW = Utf8ToW(payload);
+            const bool copied = (extra1 != "0") ? CopyTextToWindowsClipboard(textW) : false;
+            {
+                std::lock_guard<std::mutex> lock(g_stateMtx);
+                g_lastReceivedText = textW;
+                g_lastNotifMs = GetTickCount64();
+                g_lastTransferStatus = L"Получен текст: " + std::to_wstring(textW.size()) + L" симв." +
+                                       (copied ? L" (скопирован в буфер)" : L"");
+            }
+            LogBridgeDiag(L"XFER_PUT TEXT bytes=" + std::to_wstring(totalBytes) + L" chars=" + std::to_wstring(textW.size()));
+            std::wstring ttl = std::to_wstring(textW.size()) + L" симв." + (copied ? L" · в буфере ПК" : L"");
+            std::wstring snip = BuildTextSnippet(textW);
+            NotifyIslandPhoneNotification(L"📋 Текст с телефона", ttl, snip, L"", L"nexusflow://phone", textW);
+        } else {
+            const char err[] = "XFER_ERR|TRUNC\n";
+            send(s, err, sizeof(err) - 1, 0);
+        }
+        closesocket(s);
+        return;
+    }
+
+    if (kind == "FILE") {
+        std::wstring dir;
+        {
+            std::lock_guard<std::mutex> lock(g_stateMtx);
+            dir = ResolveReceiveDirLocked();
+            if (g_pendingOffer.active && (extra1 == WToUtf8(g_pendingOffer.xferId) || g_pendingOffer.fileName == titleOrName)) {
+                g_pendingOffer = PhoneTransferOffer{};
+            }
+            g_xferProgress.active = true;
+            g_xferProgress.upload = false;
+            g_xferProgress.fileName = SanitizeTransferFileName(titleOrName);
+            g_xferProgress.doneBytes = 0;
+            g_xferProgress.totalBytes = totalBytes;
+            g_xferProgress.mbps = 0.0;
+        }
+        std::wstring finalPath = MakeUniqueDestPath(dir, titleOrName);
+        std::wstring partPath = finalPath + L".part";
+        HANDLE hf = CreateFileW(partPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+        if (hf == INVALID_HANDLE_VALUE) {
+            {
+                std::lock_guard<std::mutex> lock(g_stateMtx);
+                g_xferProgress.active = false;
+                g_lastTransferStatus = L"Ошибка записи файла: " + SanitizeTransferFileName(titleOrName);
+            }
+            const char err[] = "XFER_ERR|IO\n";
+            send(s, err, sizeof(err) - 1, 0);
+            closesocket(s);
+            return;
+        }
+
+        const ULONGLONG tStart = GetTickCount64();
+        uint64_t done = 0;
+        bool writeOk = true;
+        if (!initialTail.empty()) {
+            size_t take = std::min<size_t>(initialTail.size(), static_cast<size_t>(totalBytes));
+            DWORD wr = 0;
+            if (!WriteFile(hf, initialTail.data(), static_cast<DWORD>(take), &wr, nullptr) || wr != take) {
+                writeOk = false;
+            }
+            done += wr;
+        }
+        std::vector<char> buf(262144); // 256 KB wire-speed raw buffer (zero compression)
+        ULONGLONG lastUiTick = tStart;
+        while (writeOk && done < totalBytes && !g_stopping.load()) {
+            int want = static_cast<int>(std::min<uint64_t>(buf.size(), totalBytes - done));
+            int r = recv(s, buf.data(), want, 0);
+            if (r <= 0) {
+                writeOk = false;
+                break;
+            }
+            DWORD wr = 0;
+            if (!WriteFile(hf, buf.data(), static_cast<DWORD>(r), &wr, nullptr) || wr != static_cast<DWORD>(r)) {
+                writeOk = false;
+                break;
+            }
+            done += wr;
+            ULONGLONG now = GetTickCount64();
+            if ((now - lastUiTick) >= 120) {
+                lastUiTick = now;
+                double sec = std::max(0.001, (now - tStart) / 1000.0);
+                std::lock_guard<std::mutex> lock(g_stateMtx);
+                g_xferProgress.doneBytes = done;
+                g_xferProgress.mbps = (done / 1048576.0) / sec;
+            }
+        }
+        CloseHandle(hf);
+
+        if (writeOk && done == totalBytes) {
+            MoveFileExW(partPath.c_str(), finalPath.c_str(), MOVEFILE_REPLACE_EXISTING);
+            const char ok[] = "XFER_OK\n";
+            SendAllRaw(s, ok, sizeof(ok) - 1);
+            double sec = std::max(0.001, (GetTickCount64() - tStart) / 1000.0);
+            double mbps = (done / 1048576.0) / sec;
+            wchar_t spd[48]{};
+            _snwprintf_s(spd, _TRUNCATE, L"%.1f МБ/с", mbps);
+            std::wstring cleanName = SanitizeTransferFileName(titleOrName);
+            std::wstring szStr = FormatByteSizeW(done);
+            {
+                std::lock_guard<std::mutex> lock(g_stateMtx);
+                g_xferProgress.active = false;
+                g_lastReceivedFilePath = finalPath;
+                g_lastNotifMs = GetTickCount64();
+                g_lastTransferStatus = L"Принят: " + cleanName + L" (" + szStr + L" · " + spd + L")";
+            }
+            LogBridgeDiag(L"XFER_PUT FILE ok name=" + cleanName + L" bytes=" + std::to_wstring(done) + L" speed=" + spd);
+            NotifyIslandPhoneNotification(L"📥 Файл принят", cleanName,
+                                          szStr + L" · без сжатия (" + spd + L")", L"", finalPath);
+        } else {
+            DeleteFileW(partPath.c_str());
+            {
+                std::lock_guard<std::mutex> lock(g_stateMtx);
+                g_xferProgress.active = false;
+                g_lastTransferStatus = L"Передача прервана: " + SanitizeTransferFileName(titleOrName);
+            }
+            const char err[] = "XFER_ERR|TRUNC\n";
+            send(s, err, sizeof(err) - 1, 0);
+        }
+        closesocket(s);
+        return;
+    }
+
+    closesocket(s);
+}
+
+void HandleXferGetWorker(SOCKET s, std::string headerLine) {
+    // Format: XFER_GET|<token>|<xferId>
+    while (!headerLine.empty() && (headerLine.back() == '\r' || headerLine.back() == '\n')) headerLine.pop_back();
+    auto parts = SplitPipeFields(headerLine, 3);
+    std::string expectedToken;
+    OutboundXfer xf;
+    bool found = false;
+    {
+        std::lock_guard<std::mutex> lock(g_stateMtx);
+        expectedToken = WToUtf8(g_pairToken);
+        if (parts.size() >= 3 && !expectedToken.empty() && parts[1] == expectedToken) {
+            auto it = g_outXfers.find(parts[2]);
+            if (it != g_outXfers.end()) {
+                xf = it->second;
+                g_outXfers.erase(it);
+                found = true;
+            }
+        }
+    }
+    if (!found) {
+        const char err[] = "ERR|NOT_FOUND\n";
+        send(s, err, sizeof(err) - 1, 0);
+        closesocket(s);
+        return;
+    }
+
+    ConfigureHighSpeedStreamSocket(s);
+
+    if (!xf.isFile) {
+        std::string hdr = "OK|" + std::to_string(xf.textUtf8.size()) + "\n";
+        if (SendAllRaw(s, hdr.data(), hdr.size()) &&
+            SendAllRaw(s, xf.textUtf8.data(), xf.textUtf8.size())) {
+            std::lock_guard<std::mutex> lock(g_stateMtx);
+            g_lastTransferStatus = L"Отправлен текст на телефон (" + std::to_wstring(xf.textUtf8.size()) + L" Б)";
+        }
+        closesocket(s);
+        return;
+    }
+
+    HANDLE hf = CreateFileW(xf.filePath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (hf == INVALID_HANDLE_VALUE) {
+        const char err[] = "ERR|OPEN_FAIL\n";
+        send(s, err, sizeof(err) - 1, 0);
+        closesocket(s);
+        return;
+    }
+    LARGE_INTEGER fsz{};
+    GetFileSizeEx(hf, &fsz);
+    uint64_t totalBytes = static_cast<uint64_t>(std::max<LONGLONG>(0, fsz.QuadPart));
+    {
+        std::lock_guard<std::mutex> lock(g_stateMtx);
+        g_xferProgress.active = true;
+        g_xferProgress.upload = true;
+        g_xferProgress.fileName = xf.name;
+        g_xferProgress.doneBytes = 0;
+        g_xferProgress.totalBytes = totalBytes;
+        g_xferProgress.mbps = 0.0;
+    }
+
+    std::string hdr = "OK|" + std::to_string(totalBytes) + "\n";
+    bool ok = SendAllRaw(s, hdr.data(), hdr.size());
+    std::vector<char> buf(262144);
+    const ULONGLONG tStart = GetTickCount64();
+    ULONGLONG lastUiTick = tStart;
+    uint64_t sent = 0;
+    while (ok && sent < totalBytes && !g_stopping.load()) {
+        DWORD rd = 0;
+        if (!ReadFile(hf, buf.data(), static_cast<DWORD>(buf.size()), &rd, nullptr) || rd == 0) {
+            ok = false;
+            break;
+        }
+        if (!SendAllRaw(s, buf.data(), rd)) {
+            ok = false;
+            break;
+        }
+        sent += rd;
+        ULONGLONG now = GetTickCount64();
+        if ((now - lastUiTick) >= 120) {
+            lastUiTick = now;
+            double sec = std::max(0.001, (now - tStart) / 1000.0);
+            std::lock_guard<std::mutex> lock(g_stateMtx);
+            g_xferProgress.doneBytes = sent;
+            g_xferProgress.mbps = (sent / 1048576.0) / sec;
+        }
+    }
+    CloseHandle(hf);
+    closesocket(s);
+
+    double sec = std::max(0.001, (GetTickCount64() - tStart) / 1000.0);
+    double mbps = (sent / 1048576.0) / sec;
+    wchar_t spd[48]{};
+    _snwprintf_s(spd, _TRUNCATE, L"%.1f МБ/с", mbps);
+    {
+        std::lock_guard<std::mutex> lock(g_stateMtx);
+        g_xferProgress.active = false;
+        g_lastTransferStatus = ok
+            ? (L"Отправлен на телефон: " + xf.name + L" (" + FormatByteSizeW(sent) + L" · " + spd + L")")
+            : (L"Ошибка отправки: " + xf.name);
+    }
+    if (ok) {
+        NotifyIslandPhoneNotification(L"📤 Отправлено на телефон", xf.name,
+                                      FormatByteSizeW(sent) + L" · без сжатия (" + spd + L")");
+    }
+}
+
 void HandlePhoneLine(ClientConn& c, const std::string& rawLine) {
     std::string line = rawLine;
     while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
@@ -444,6 +880,39 @@ void HandlePhoneLine(ClientConn& c, const std::string& rawLine) {
         }
         LogBridgeDiag(L"NOTIF rx app=" + app + L" title=" + title + (replyId.empty() ? L"" : (L" replyId=" + replyId)));
         NotifyIslandPhoneNotification(L"📱 " + app, title, body, replyId);
+        return;
+    }
+
+    if (parts[0] == "XFER_OFFER" && parts.size() >= 4) {
+        if (!c.authed) return;
+        std::string xid = parts[1];
+        uint64_t fsize = 0;
+        try { fsize = std::stoull(parts[2]); } catch (...) { fsize = 0; }
+        std::wstring fname = SanitizeTransferFileName(Utf8ToW(parts[3]));
+        if (g_autoAcceptFiles.load()) {
+            {
+                std::lock_guard<std::mutex> lock(g_stateMtx);
+                g_lastTransferStatus = L"Автоприём: " + fname + L" (" + FormatByteSizeW(fsize) + L")...";
+            }
+            const std::string acc = "XFER_ACCEPT|" + xid + "\n";
+            send(c.sock, acc.c_str(), static_cast<int>(acc.size()), 0);
+            NotifyIslandPhoneNotification(L"📥 Входящий файл", fname,
+                                          FormatByteSizeW(fsize) + L" · автозагрузка без сжатия",
+                                          L"", L"nexusflow://phone");
+        } else {
+            {
+                std::lock_guard<std::mutex> lock(g_stateMtx);
+                g_pendingOffer.active = true;
+                g_pendingOffer.xferId = Utf8ToW(xid);
+                g_pendingOffer.fileName = fname;
+                g_pendingOffer.totalBytes = fsize;
+                g_lastTransferStatus = L"Ожидает приёма: " + fname + L" (" + FormatByteSizeW(fsize) + L")";
+            }
+            NotifyIslandPhoneNotification(L"📱 Входящий файл", fname,
+                                          FormatByteSizeW(fsize) + L" · нажмите «Открыть» для приёма",
+                                          L"", L"nexusflow://phone");
+        }
+        return;
     }
 }
 
@@ -630,13 +1099,32 @@ DWORD WINAPI ServerThreadProc(LPVOID) {
                     c.lastRxMs = now;
                     c.rxBuf.append(buf, static_cast<size_t>(r));
                     if (c.rxBuf.size() > 32768) c.rxBuf.erase(0, c.rxBuf.size() - 4096);
+                    bool detached = false;
                     for (;;) {
                         size_t nl = c.rxBuf.find('\n');
                         if (nl == std::string::npos) break;
                         std::string line = c.rxBuf.substr(0, nl);
-                        c.rxBuf.erase(0, nl + 1);
+                        std::string tail = c.rxBuf.substr(nl + 1);
+                        c.rxBuf = tail;
+                        if (line.rfind("XFER_PUT|", 0) == 0) {
+                            SOCKET hs = c.sock;
+                            c.sock = INVALID_SOCKET;
+                            clients.erase(clients.begin() + static_cast<ptrdiff_t>(i));
+                            std::thread(HandleXferPutWorker, hs, std::move(line), std::move(tail)).detach();
+                            detached = true;
+                            break;
+                        }
+                        if (line.rfind("XFER_GET|", 0) == 0) {
+                            SOCKET hs = c.sock;
+                            c.sock = INVALID_SOCKET;
+                            clients.erase(clients.begin() + static_cast<ptrdiff_t>(i));
+                            std::thread(HandleXferGetWorker, hs, std::move(line)).detach();
+                            detached = true;
+                            break;
+                        }
                         HandlePhoneLine(c, line);
                     }
+                    if (detached) continue;
                 } else if ((now - c.lastRxMs) > 65000) {
                     const bool wasAuthed = c.authed;
                     closesocket(c.sock);
@@ -678,6 +1166,8 @@ void StartPhoneBridge() {
         g_pairToken = AppStringSetting::make(L"phonePairToken").get();
         g_pairCode = AppStringSetting::make(L"phonePairCode").get();
         g_deviceName = AppStringSetting::make(L"phoneDeviceName").get();
+        g_autoAcceptFiles.store(AppGetIntSetting(L"phoneAutoAcceptFiles") != 0);
+        g_receiveDir = AppStringSetting::make(L"phoneReceiveDir").get();
         if (!g_pairToken.empty()) {
             g_statusText = L"Ожидание телефона в Wi-Fi (" + (g_deviceName.empty() ? g_pairCode : g_deviceName) + L")";
             g_lastProbeMs = 0; // trigger immediate NXF_FIND probe
@@ -763,13 +1253,147 @@ PhoneBridgeStatus GetPhoneBridgeStatus() {
     s.paired = !g_pairToken.empty();
     s.connected = g_connected;
     s.remotePowerEnabled = g_remotePowerEnabled.load();
+    s.autoAcceptFiles = g_autoAcceptFiles.load();
     s.savedCode = g_pairCode;
     s.deviceName = g_deviceName;
     s.statusText = g_statusText;
     s.macAddress = primaryMac;
+    s.receiveDir = g_receiveDir.empty() ? GetDefaultPhoneReceiveDir() : g_receiveDir;
+    s.lastReceivedText = g_lastReceivedText;
+    s.lastSentText = g_lastSentText;
+    s.lastReceivedFilePath = g_lastReceivedFilePath;
+    s.lastTransferStatus = g_lastTransferStatus;
+    s.pendingOffer = g_pendingOffer;
+    s.xferProgress = g_xferProgress;
     s.lastNotifMs = g_lastNotifMs;
     s.lastCmdMs = g_lastCmdMs;
     return s;
+}
+
+std::wstring GetDefaultPhoneReceiveDir() {
+    PWSTR dlPath = nullptr;
+    std::wstring out;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &dlPath)) && dlPath) {
+        out = std::wstring(dlPath) + L"\\NexusFlow";
+        CoTaskMemFree(dlPath);
+    } else {
+        out = AppDataDir() + L"\\Received";
+    }
+    return out;
+}
+
+void ApplyPhoneFileSettings(bool autoAcceptFiles, const std::wstring& receiveDir) {
+    g_autoAcceptFiles.store(autoAcceptFiles);
+    std::lock_guard<std::mutex> lock(g_stateMtx);
+    g_receiveDir = receiveDir;
+}
+
+bool SendTextToPhone(const std::wstring& text) {
+    if (text.empty()) return false;
+    std::string utf8 = WToUtf8(text);
+    if (utf8.empty()) return false;
+    std::string id = MakeNextXferId();
+    std::string line = "XFER_READY|" + id + "|TEXT|" + std::to_string(utf8.size()) + "|clipboard\n";
+    {
+        std::lock_guard<std::mutex> lock(g_stateMtx);
+        if (!g_connected) return false;
+        OutboundXfer xf;
+        xf.id = id;
+        xf.isFile = false;
+        xf.name = L"text.txt";
+        xf.textUtf8 = std::move(utf8);
+        xf.totalBytes = xf.textUtf8.size();
+        xf.createdMs = GetTickCount64();
+        g_outXfers[id] = std::move(xf);
+        if (g_txLines.size() >= 32) g_txLines.pop_front();
+        g_txLines.push_back(std::move(line));
+        g_lastSentText = text;
+        g_lastTransferStatus = L"Отправка текста на телефон (" + std::to_wstring(text.size()) + L" симв.)...";
+    }
+    if (g_wakeEvent) SetEvent(g_wakeEvent);
+    NotifyIslandSettingChange(L"Текст → телефон", std::to_wstring(text.size()) + L" симв.", false);
+    return true;
+}
+
+bool SendClipboardTextToPhone(HWND ownerHwnd) {
+    std::wstring text;
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        if (OpenClipboard(ownerHwnd)) {
+            HANDLE hData = GetClipboardData(CF_UNICODETEXT);
+            if (hData) {
+                const wchar_t* p = static_cast<const wchar_t*>(GlobalLock(hData));
+                if (p) {
+                    text = p;
+                    GlobalUnlock(hData);
+                }
+            }
+            CloseClipboard();
+            break;
+        }
+        Sleep(10);
+    }
+    if (text.empty()) return false;
+    return SendTextToPhone(text);
+}
+
+bool SendFileToPhone(const std::wstring& filePath) {
+    if (filePath.empty()) return false;
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (!GetFileAttributesExW(filePath.c_str(), GetFileExInfoStandard, &fad) ||
+        (fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        return false;
+    }
+    uint64_t fsize = (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+    std::wstring cleanName = SanitizeTransferFileName(filePath);
+    std::string id = MakeNextXferId();
+    std::string line = "XFER_READY|" + id + "|FILE|" + std::to_string(fsize) + "|" + WToUtf8(cleanName) + "\n";
+    {
+        std::lock_guard<std::mutex> lock(g_stateMtx);
+        if (!g_connected) return false;
+        OutboundXfer xf;
+        xf.id = id;
+        xf.isFile = true;
+        xf.name = cleanName;
+        xf.filePath = filePath;
+        xf.totalBytes = fsize;
+        xf.createdMs = GetTickCount64();
+        g_outXfers[id] = std::move(xf);
+        if (g_txLines.size() >= 32) g_txLines.pop_front();
+        g_txLines.push_back(std::move(line));
+        g_lastTransferStatus = L"Подготовка отправки: " + cleanName + L" (" + FormatByteSizeW(fsize) + L")...";
+    }
+    if (g_wakeEvent) SetEvent(g_wakeEvent);
+    return true;
+}
+
+bool AcceptPendingPhoneFile() {
+    std::string line;
+    std::wstring fname;
+    {
+        std::lock_guard<std::mutex> lock(g_stateMtx);
+        if (!g_connected || !g_pendingOffer.active) return false;
+        line = "XFER_ACCEPT|" + WToUtf8(g_pendingOffer.xferId) + "\n";
+        fname = g_pendingOffer.fileName;
+        g_pendingOffer.active = false;
+        g_lastTransferStatus = L"Приём файла: " + fname + L"...";
+        if (g_txLines.size() >= 32) g_txLines.pop_front();
+        g_txLines.push_back(std::move(line));
+    }
+    if (g_wakeEvent) SetEvent(g_wakeEvent);
+    return true;
+}
+
+void RejectPendingPhoneFile() {
+    std::lock_guard<std::mutex> lock(g_stateMtx);
+    if (!g_pendingOffer.active) return;
+    std::string line = "XFER_REJECT|" + WToUtf8(g_pendingOffer.xferId) + "\n";
+    g_lastTransferStatus = L"Отклонён: " + g_pendingOffer.fileName;
+    g_pendingOffer = PhoneTransferOffer{};
+    if (g_connected) {
+        if (g_txLines.size() >= 32) g_txLines.pop_front();
+        g_txLines.push_back(std::move(line));
+        if (g_wakeEvent) SetEvent(g_wakeEvent);
+    }
 }
 
 bool SendPhoneNotificationReply(const std::wstring& replyId, const std::wstring& text) {

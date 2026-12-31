@@ -13,8 +13,6 @@
 #include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.Xaml.h>
-#include <winrt/Windows.UI.Xaml.Controls.h>
-#include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
 #include <winrt/Windows.UI.Xaml.Shapes.h>
 
@@ -24,25 +22,23 @@
 #include <cstdint>
 #include <cstdio>
 #include <cwchar>
-#include <deque>
 #include <mutex>
 #include <string>
-#include <unordered_set>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
 namespace wux = winrt::Windows::UI::Xaml;
 
-// {8C95E32F-AD4B-4E60-B234-9F8E7D6C5B4A}
+// {9D06F43A-BE5C-4F71-C345-AF9F8E7D6C5B}
 static constexpr CLSID CLSID_NexusTaskbarTAP = {
-    0x8C95E32F, 0xAD4B, 0x4E60, {0xB2, 0x34, 0x9F, 0x8E, 0x7D, 0x6C, 0x5B, 0x4A}
+    0x9D06F43A, 0xBE5C, 0x4F71, {0xC3, 0x45, 0xAF, 0x9F, 0x8E, 0x7D, 0x6C, 0x5B}
 };
 
 #pragma pack(push, 1)
 struct TaskbarSharedCfg {
     uint32_t magic;       // 0x4E465442 ('NFTB')
     uint32_t seq;
-    int32_t style;        // 0=default..7=theme, 8=docklike, 9=tiles, 10=bubbles
+    int32_t style;        // 0=default, 1=clear, 2=blur, 3=acrylic, 4=opaque, 5=newyear, 6=nothing, 7=theme
     int32_t opacity;      // 0..100
     int32_t maximized;    // 1 if effective should revert to default
     int32_t lightTheme;   // 1 if light taskbar
@@ -87,45 +83,16 @@ void LogTap(const wchar_t* fmt, ...) {
     CloseHandle(f);
 }
 
-enum class CardRole {
-    TaskBtn,
-    SearchBtn,
-    TrayPill,
-    BtnHighlight,
-};
-
 struct TrackedRect {
     winrt::weak_ref<wux::Shapes::Shape> shape;
     wux::Media::Brush origFill{nullptr};
-    wux::Media::Brush origStroke{nullptr};
-    double origStrokeThick = 0.0;
     double origOpacity = 1.0;
-    wux::Thickness origMargin{};
-    double origRadiusX = 0.0;
-    double origRadiusY = 0.0;
-    bool hasRectRadius = false;
     bool isStroke = false;
     bool modified = false;
 };
 
-struct TrackedCard {
-    winrt::weak_ref<wux::FrameworkElement> fe;
-    CardRole role = CardRole::TaskBtn;
-    wux::Media::Brush origBg{nullptr};
-    wux::Media::Brush origBorder{nullptr};
-    wux::Thickness origBorderThick{};
-    wux::CornerRadius origCorner{};
-    wux::Thickness origMargin{};
-    wux::Thickness origPadding{};
-    bool hasOrigBg = false;
-    bool hasOrigBorder = false;
-    bool hasOrigCorner = false;
-    bool hasOrigPadding = false;
-    bool modified = false;
-};
-
 bool ReadSharedCfg(TaskbarSharedCfg& out) {
-    HANDLE map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\NexusFlow_TaskbarCfg_v2");
+    HANDLE map = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\NexusFlow_TaskbarCfg_v3");
     if (!map) return false;
     const volatile auto* p = reinterpret_cast<const volatile TaskbarSharedCfg*>(
         MapViewOfFile(map, FILE_MAP_READ, 0, 0, sizeof(TaskbarSharedCfg)));
@@ -214,7 +181,6 @@ public:
             diag_.Reset();
             site_.Reset();
             tracked_.clear();
-            trackedCards_.clear();
 
             if (pUnkSite) {
                 site_ = pUnkSite;
@@ -253,7 +219,7 @@ public:
         }
         if (!aliveMutex_) {
             wchar_t mtxName[64]{};
-            _snwprintf_s(mtxName, _TRUNCATE, L"Local\\NexusFlow_TapAlive_v2_%lu", GetCurrentProcessId());
+            _snwprintf_s(mtxName, _TRUNCATE, L"Local\\NexusFlow_TapAlive_v3_%lu", GetCurrentProcessId());
             aliveMutex_ = CreateMutexW(nullptr, FALSE, mtxName);
         }
 
@@ -279,7 +245,7 @@ public:
             } catch (...) {}
         }
         HRESULT hrAdv = newVts->AdviseVisualTreeChange(this);
-        LogTap(L"SetSite_v2 ok hasDisp=%d hrAdv=0x%08X", hasDisp ? 1 : 0, static_cast<unsigned>(hrAdv));
+        LogTap(L"SetSite ok hasDisp=%d hrAdv=0x%08X", hasDisp ? 1 : 0, static_cast<unsigned>(hrAdv));
         return S_OK;
     }
 
@@ -293,28 +259,12 @@ public:
     HRESULT STDMETHODCALLTYPE OnVisualTreeChange(
         ParentChildRelation relation, VisualElement element, VisualMutationType mutationType) override {
         if (mutationType != Add || !diag_) return S_OK;
-        const wchar_t* elName = element.Name ? element.Name : L"";
-        const wchar_t* elType = element.Type ? element.Type : L"";
+        if (!element.Name) return S_OK;
 
-        const bool isFill = (wcscmp(elName, L"BackgroundFill") == 0 ||
-                             wcscmp(elName, L"TaskbarBackground") == 0);
-        const bool isStroke = (wcscmp(elName, L"BackgroundStroke") == 0);
-        const bool isTaskPanel = (wcscmp(elName, L"TaskListButtonPanel") == 0 ||
-                                  wcscmp(elName, L"TaskListLabeledButtonPanel") == 0 ||
-                                  wcscmp(elName, L"ExperienceToggleButtonRootPanel") == 0 ||
-                                  wcscmp(elName, L"AugmentedEntryPointContentGrid") == 0);
-        const bool isSearchPanel = (wcscmp(elName, L"SearchBoxContentGrid") == 0);
-        const bool isTrayGrid = (wcscmp(elName, L"SystemTrayFrameGrid") == 0);
-        const bool isHighlight = (wcscmp(elName, L"BackgroundBorder") == 0 ||
-                                  wcscmp(elName, L"BackgroundControl") == 0);
-        const bool isRootScan = (wcsstr(elType, L"TaskbarFrame") != nullptr ||
-                                 wcsstr(elType, L"SystemTrayFrame") != nullptr ||
-                                 wcscmp(elName, L"RootGrid") == 0);
-
-        if (!isFill && !isStroke && !isTaskPanel && !isSearchPanel &&
-            !isTrayGrid && !isHighlight && !isRootScan) {
-            return S_OK;
-        }
+        const bool isFill = (wcscmp(element.Name, L"BackgroundFill") == 0 ||
+                             wcscmp(element.Name, L"TaskbarBackground") == 0);
+        const bool isStroke = (wcscmp(element.Name, L"BackgroundStroke") == 0);
+        if (!isFill && !isStroke) return S_OK;
 
         ComPtr<IInspectable> insp;
         if (FAILED(diag_->GetIInspectableFromHandle(element.Handle, &insp)) || !insp) return S_OK;
@@ -322,27 +272,34 @@ public:
         try {
             winrt::Windows::Foundation::IInspectable root;
             winrt::copy_from_abi(root, insp.Get());
+            auto shape = root.try_as<wux::Shapes::Shape>();
+            if (!shape) {
+                LogTap(L"OnVisualTreeChange: %s is NOT Shape (type=%s)",
+                       element.Name, element.Type ? element.Type : L"?");
+                return S_OK;
+            }
+            LogTap(L"OnVisualTreeChange: tracked %s (type=%s)",
+                   element.Name, element.Type ? element.Type : L"?");
 
-            if (isFill || isStroke) {
-                auto shape = root.try_as<wux::Shapes::Shape>();
-                if (shape) {
-                    TrackShapeItem(shape, isStroke, elName, elType);
+            TrackedRect item;
+            item.shape = winrt::make_weak(shape);
+            item.origFill = shape.Fill();
+            item.origOpacity = shape.Opacity();
+            item.isStroke = isStroke;
+            item.modified = false;
+
+            {
+                std::lock_guard<std::mutex> lock(mtx_);
+                // Avoid duplicate weak refs
+                tracked_.erase(
+                    std::remove_if(tracked_.begin(), tracked_.end(),
+                                   [](const TrackedRect& r) { return r.shape.get() == nullptr; }),
+                    tracked_.end());
+                bool exists = false;
+                for (const auto& t : tracked_) {
+                    if (t.shape.get() == shape) { exists = true; break; }
                 }
-                if (auto dep = root.try_as<wux::DependencyObject>()) {
-                    ScanAncestorTree(dep);
-                }
-            } else if (isTaskPanel || isSearchPanel || isTrayGrid || isHighlight) {
-                if (auto fe = root.try_as<wux::FrameworkElement>()) {
-                    CardRole role = isSearchPanel ? CardRole::SearchBtn
-                                  : isTrayGrid    ? CardRole::TrayPill
-                                  : isHighlight   ? CardRole::BtnHighlight
-                                                  : CardRole::TaskBtn;
-                    TrackCardItem(fe, role, elName, elType);
-                }
-            } else if (isRootScan) {
-                if (auto dep = root.try_as<wux::DependencyObject>()) {
-                    ScanSubtree(dep);
-                }
+                if (!exists) tracked_.push_back(std::move(item));
             }
             ApplyCurrentConfigLockedSafe();
         } catch (...) {}
@@ -355,212 +312,6 @@ public:
     }
 
 private:
-    static bool TryReadCardProps(const wux::FrameworkElement& fe, TrackedCard& out) {
-        out.origMargin = fe.Margin();
-        if (auto b = fe.try_as<wux::Controls::Border>()) {
-            out.origBg = b.Background();       out.hasOrigBg = true;
-            out.origBorder = b.BorderBrush();  out.origBorderThick = b.BorderThickness(); out.hasOrigBorder = true;
-            out.origCorner = b.CornerRadius(); out.hasOrigCorner = true;
-            out.origPadding = b.Padding();     out.hasOrigPadding = true;
-            return true;
-        }
-        if (auto g = fe.try_as<wux::Controls::Grid>()) {
-            out.origBg = g.Background();       out.hasOrigBg = true;
-            out.origBorder = g.BorderBrush();  out.origBorderThick = g.BorderThickness(); out.hasOrigBorder = true;
-            out.origCorner = g.CornerRadius(); out.hasOrigCorner = true;
-            out.origPadding = g.Padding();     out.hasOrigPadding = true;
-            return true;
-        }
-        if (auto sp = fe.try_as<wux::Controls::StackPanel>()) {
-            out.origBg = sp.Background();      out.hasOrigBg = true;
-            out.origBorder = sp.BorderBrush(); out.origBorderThick = sp.BorderThickness(); out.hasOrigBorder = true;
-            out.origCorner = sp.CornerRadius(); out.hasOrigCorner = true;
-            out.origPadding = sp.Padding();    out.hasOrigPadding = true;
-            return true;
-        }
-        if (auto c = fe.try_as<wux::Controls::Control>()) {
-            out.origBg = c.Background();       out.hasOrigBg = true;
-            out.origBorder = c.BorderBrush();  out.origBorderThick = c.BorderThickness(); out.hasOrigBorder = true;
-            out.origCorner = c.CornerRadius(); out.hasOrigCorner = true;
-            out.origPadding = c.Padding();     out.hasOrigPadding = true;
-            return true;
-        }
-        if (auto p = fe.try_as<wux::Controls::Panel>()) {
-            out.origBg = p.Background();       out.hasOrigBg = true;
-            return true;
-        }
-        return false;
-    }
-
-    static void ApplyCardVisual(const wux::FrameworkElement& fe,
-                                const wux::Media::Brush& bg,
-                                const wux::Media::Brush& border,
-                                wux::Thickness borderThick,
-                                wux::CornerRadius corner,
-                                bool setPad,
-                                wux::Thickness pad,
-                                wux::Thickness margin) {
-        fe.Margin(margin);
-        if (auto b = fe.try_as<wux::Controls::Border>()) {
-            b.Background(bg);
-            b.BorderBrush(border);
-            b.BorderThickness(borderThick);
-            b.CornerRadius(corner);
-            if (setPad) b.Padding(pad);
-        } else if (auto g = fe.try_as<wux::Controls::Grid>()) {
-            g.Background(bg);
-            g.BorderBrush(border);
-            g.BorderThickness(borderThick);
-            g.CornerRadius(corner);
-            if (setPad) g.Padding(pad);
-        } else if (auto sp = fe.try_as<wux::Controls::StackPanel>()) {
-            sp.Background(bg);
-            sp.BorderBrush(border);
-            sp.BorderThickness(borderThick);
-            sp.CornerRadius(corner);
-            if (setPad) sp.Padding(pad);
-        } else if (auto c = fe.try_as<wux::Controls::Control>()) {
-            c.Background(bg);
-            c.BorderBrush(border);
-            c.BorderThickness(borderThick);
-            c.CornerRadius(corner);
-            if (setPad) c.Padding(pad);
-        } else if (auto p = fe.try_as<wux::Controls::Panel>()) {
-            p.Background(bg);
-        }
-    }
-
-    static void SetCardCornerOnly(const wux::FrameworkElement& fe, wux::CornerRadius corner) {
-        if (auto b = fe.try_as<wux::Controls::Border>()) b.CornerRadius(corner);
-        else if (auto g = fe.try_as<wux::Controls::Grid>()) g.CornerRadius(corner);
-        else if (auto sp = fe.try_as<wux::Controls::StackPanel>()) sp.CornerRadius(corner);
-        else if (auto c = fe.try_as<wux::Controls::Control>()) c.CornerRadius(corner);
-    }
-
-    static void RestoreCardVisual(const wux::FrameworkElement& fe, const TrackedCard& orig) {
-        if (orig.role == CardRole::BtnHighlight) {
-            if (orig.hasOrigCorner) SetCardCornerOnly(fe, orig.origCorner);
-            return;
-        }
-        fe.Margin(orig.origMargin);
-        if (auto b = fe.try_as<wux::Controls::Border>()) {
-            if (orig.hasOrigBg) b.Background(orig.origBg);
-            if (orig.hasOrigBorder) { b.BorderBrush(orig.origBorder); b.BorderThickness(orig.origBorderThick); }
-            if (orig.hasOrigCorner) b.CornerRadius(orig.origCorner);
-            if (orig.hasOrigPadding) b.Padding(orig.origPadding);
-        } else if (auto g = fe.try_as<wux::Controls::Grid>()) {
-            if (orig.hasOrigBg) g.Background(orig.origBg);
-            if (orig.hasOrigBorder) { g.BorderBrush(orig.origBorder); g.BorderThickness(orig.origBorderThick); }
-            if (orig.hasOrigCorner) g.CornerRadius(orig.origCorner);
-            if (orig.hasOrigPadding) g.Padding(orig.origPadding);
-        } else if (auto sp = fe.try_as<wux::Controls::StackPanel>()) {
-            if (orig.hasOrigBg) sp.Background(orig.origBg);
-            if (orig.hasOrigBorder) { sp.BorderBrush(orig.origBorder); sp.BorderThickness(orig.origBorderThick); }
-            if (orig.hasOrigCorner) sp.CornerRadius(orig.origCorner);
-            if (orig.hasOrigPadding) sp.Padding(orig.origPadding);
-        } else if (auto c = fe.try_as<wux::Controls::Control>()) {
-            if (orig.hasOrigBg) c.Background(orig.origBg);
-            if (orig.hasOrigBorder) { c.BorderBrush(orig.origBorder); c.BorderThickness(orig.origBorderThick); }
-            if (orig.hasOrigCorner) c.CornerRadius(orig.origCorner);
-            if (orig.hasOrigPadding) c.Padding(orig.origPadding);
-        } else if (auto p = fe.try_as<wux::Controls::Panel>()) {
-            if (orig.hasOrigBg) p.Background(orig.origBg);
-        }
-    }
-
-    void TrackShapeItem(const wux::Shapes::Shape& shape, bool isStroke, const wchar_t* elName, const wchar_t* elType) {
-        TrackedRect item;
-        item.shape = winrt::make_weak(shape);
-        item.origFill = shape.Fill();
-        item.origStroke = shape.Stroke();
-        item.origStrokeThick = shape.StrokeThickness();
-        item.origOpacity = shape.Opacity();
-        item.origMargin = shape.Margin();
-        if (auto rc = shape.try_as<wux::Shapes::Rectangle>()) {
-            item.hasRectRadius = true;
-            item.origRadiusX = rc.RadiusX();
-            item.origRadiusY = rc.RadiusY();
-        }
-        item.isStroke = isStroke;
-        item.modified = false;
-
-        std::lock_guard<std::mutex> lock(mtx_);
-        tracked_.erase(
-            std::remove_if(tracked_.begin(), tracked_.end(),
-                           [](const TrackedRect& r) { return r.shape.get() == nullptr; }),
-            tracked_.end());
-        for (const auto& t : tracked_) {
-            if (t.shape.get() == shape) return;
-        }
-        LogTap(L"TrackedShape %s (type=%s)", elName, elType);
-        tracked_.push_back(std::move(item));
-    }
-
-    void TrackCardItem(const wux::FrameworkElement& fe, CardRole role, const wchar_t* elName, const wchar_t* elType) {
-        TrackedCard item;
-        if (!TryReadCardProps(fe, item)) return;
-        item.fe = winrt::make_weak(fe);
-        item.role = role;
-        item.modified = false;
-
-        std::lock_guard<std::mutex> lock(mtx_);
-        trackedCards_.erase(
-            std::remove_if(trackedCards_.begin(), trackedCards_.end(),
-                           [](const TrackedCard& c) { return c.fe.get() == nullptr; }),
-            trackedCards_.end());
-        for (const auto& c : trackedCards_) {
-            if (c.fe.get() == fe) return;
-        }
-        if (role == CardRole::TrayPill || trackedCards_.size() < 20) {
-            LogTap(L"TrackedCard role=%d name=%s type=%s w=%.0f h=%.0f",
-                   static_cast<int>(role), elName, elType, fe.ActualWidth(), fe.ActualHeight());
-        }
-        trackedCards_.push_back(std::move(item));
-    }
-
-    void ScanSubtree(const wux::DependencyObject& root, int depth = 0) {
-        if (!root || depth > 14) return;
-        if (auto fe = root.try_as<wux::FrameworkElement>()) {
-            auto name = fe.Name();
-            if (!name.empty()) {
-                const wchar_t* n = name.c_str();
-                const bool isTaskPanel = (wcscmp(n, L"TaskListButtonPanel") == 0 ||
-                                          wcscmp(n, L"TaskListLabeledButtonPanel") == 0 ||
-                                          wcscmp(n, L"ExperienceToggleButtonRootPanel") == 0 ||
-                                          wcscmp(n, L"AugmentedEntryPointContentGrid") == 0);
-                const bool isSearchPanel = (wcscmp(n, L"SearchBoxContentGrid") == 0);
-                const bool isTrayGrid = (wcscmp(n, L"SystemTrayFrameGrid") == 0);
-                const bool isHighlight = (wcscmp(n, L"BackgroundBorder") == 0 ||
-                                          wcscmp(n, L"BackgroundControl") == 0);
-                if (isTaskPanel || isSearchPanel || isTrayGrid || isHighlight) {
-                    CardRole role = isSearchPanel ? CardRole::SearchBtn
-                                  : isTrayGrid    ? CardRole::TrayPill
-                                  : isHighlight   ? CardRole::BtnHighlight
-                                                  : CardRole::TaskBtn;
-                    auto cls = winrt::get_class_name(fe);
-                    TrackCardItem(fe, role, n, cls.c_str());
-                }
-            }
-        }
-        const int count = wux::Media::VisualTreeHelper::GetChildrenCount(root);
-        for (int i = 0; i < count; ++i) {
-            if (auto child = wux::Media::VisualTreeHelper::GetChild(root, i)) {
-                ScanSubtree(child, depth + 1);
-            }
-        }
-    }
-
-    void ScanAncestorTree(const wux::DependencyObject& start) {
-        if (!start) return;
-        wux::DependencyObject cur = start;
-        for (int up = 0; up < 8; ++up) {
-            auto p = wux::Media::VisualTreeHelper::GetParent(cur);
-            if (!p) break;
-            cur = p;
-        }
-        ScanSubtree(cur, 0);
-    }
-
     void InitOnUiThread() {
         try {
             lastSeq_ = 0xFFFFFFFFu;
@@ -615,21 +366,6 @@ private:
                 effFlags = cfg.themeFlags;
             }
             bool drifted = false;
-            ++rescanTicks_;
-            if (effStyle >= 8 && (rescanTicks_ % 15 == 1)) {
-                std::vector<TrackedRect> rectsCopy;
-                {
-                    std::lock_guard<std::mutex> lock(mtx_);
-                    rectsCopy = tracked_;
-                }
-                for (const auto& t : rectsCopy) {
-                    if (!t.isStroke) {
-                        if (auto s = t.shape.get()) {
-                            ScanAncestorTree(s);
-                        }
-                    }
-                }
-            }
             if (effStyle != 0) {
                 NeedsForce(effStyle, effFlags, effLight != 0, drifted);
             }
@@ -671,31 +407,15 @@ private:
     bool NeedsForce(int effStyle, int effFlags, bool light, bool& drifted) {
         drifted = false;
         std::vector<TrackedRect> copy;
-        std::vector<TrackedCard> cardsCopy;
         {
             std::lock_guard<std::mutex> lock(mtx_);
             copy = tracked_;
-            cardsCopy = trackedCards_;
         }
         const bool wantAccentStroke = ((effFlags & 1) != 0) && !light;
         for (const auto& t : copy) {
             auto shape = t.shape.get();
             if (!shape) continue;
-            if (effStyle == 8) {
-                if (t.isStroke) {
-                    if (shape.Opacity() > 0.01) { drifted = true; return false; }
-                } else {
-                    auto lg = shape.Fill().try_as<wux::Media::LinearGradientBrush>();
-                    if (!lg || shape.Margin().Left < 4.0) { drifted = true; return false; }
-                }
-            } else if (effStyle == 9 || effStyle == 10) {
-                if (t.isStroke) {
-                    if (shape.Opacity() > 0.01) { drifted = true; return false; }
-                } else {
-                    auto sc = shape.Fill().try_as<wux::Media::SolidColorBrush>();
-                    if (!sc || shape.Margin().Left > 1.0) { drifted = true; return false; }
-                }
-            } else if (effStyle == 5 || effStyle == 6 || effStyle == 7) {
+            if (effStyle == 5 || effStyle == 6 || effStyle == 7) {
                 if (t.isStroke) {
                     if (shape.Opacity() < 0.65) { drifted = true; return false; }
                 } else if (effStyle == 5) {
@@ -727,13 +447,6 @@ private:
                 }
             }
         }
-        if (effStyle == 9 || effStyle == 10) {
-            for (const auto& c : cardsCopy) {
-                if (auto fe = c.fe.get()) {
-                    if (!c.modified) { drifted = true; return false; }
-                }
-            }
-        }
         return true;
     }
 
@@ -759,11 +472,9 @@ private:
 
     bool ApplyStyle(int style, int opacityPct, bool light, uint32_t themeBgRgb, uint32_t themeAccRgb, int themeFlags, double easeT) {
         std::vector<TrackedRect> copy;
-        std::vector<TrackedCard> cardsCopy;
         {
             std::lock_guard<std::mutex> lock(mtx_);
             copy = tracked_;
-            cardsCopy = trackedCards_;
         }
         const bool hasCustomTheme = (themeFlags & 1) != 0;
         const bool themeDark = (themeFlags & 2) != 0;
@@ -779,18 +490,6 @@ private:
         const uint8_t b = (hasCustomTheme && style != 0) ? tB : (light ? 250 : 25);
         const double ease = std::clamp(easeT, 0.12, 1.0);
 
-        auto restoreShapeGeometry = [](const wux::Shapes::Shape& sh, const TrackedRect& orig) {
-            sh.Margin(orig.origMargin);
-            sh.Stroke(orig.origStroke);
-            sh.StrokeThickness(orig.origStrokeThick);
-            if (orig.hasRectRadius) {
-                if (auto rc = sh.try_as<wux::Shapes::Rectangle>()) {
-                    rc.RadiusX(orig.origRadiusX);
-                    rc.RadiusY(orig.origRadiusY);
-                }
-            }
-        };
-
         try {
             for (size_t i = 0; i < copy.size(); ++i) {
                 auto shape = copy[i].shape.get();
@@ -800,62 +499,8 @@ private:
                     if (copy[i].modified) {
                         shape.Fill(copy[i].origFill);
                         shape.Opacity(copy[i].origOpacity);
-                        restoreShapeGeometry(shape, copy[i]);
                         copy[i].modified = false;
                     }
-                    continue;
-                }
-
-                if (style != 8) {
-                    restoreShapeGeometry(shape, copy[i]);
-                }
-
-                // Style 8: DockLike — floating glossy rounded dock bar inset from screen edges
-                if (style == 8) {
-                    if (copy[i].isStroke) {
-                        shape.Opacity(0.0);
-                        copy[i].modified = true;
-                        continue;
-                    }
-                    shape.Margin(wux::Thickness{8.0, 2.0, 8.0, 3.0});
-                    if (auto rc = shape.try_as<wux::Shapes::Rectangle>()) {
-                        rc.RadiusX(13.0);
-                        rc.RadiusY(13.0);
-                    }
-                    const uint8_t topA = static_cast<uint8_t>((195 + std::lround((opacityPct / 100.0) * 50.0)) * ease);
-                    const uint8_t botA = static_cast<uint8_t>((218 + std::lround((opacityPct / 100.0) * 35.0)) * ease);
-                    wux::Media::LinearGradientBrush dockGrad;
-                    dockGrad.StartPoint(winrt::Windows::Foundation::Point{0.0f, 0.0f});
-                    dockGrad.EndPoint(winrt::Windows::Foundation::Point{0.0f, 1.0f});
-                    wux::Media::GradientStop gs0, gs1, gs2;
-                    gs0.Offset(0.0);
-                    gs0.Color(winrt::Windows::UI::ColorHelper::FromArgb(topA, 32, 34, 40));
-                    gs1.Offset(0.35);
-                    gs1.Color(winrt::Windows::UI::ColorHelper::FromArgb(botA, 16, 17, 22));
-                    gs2.Offset(1.0);
-                    gs2.Color(winrt::Windows::UI::ColorHelper::FromArgb(botA, 10, 11, 15));
-                    dockGrad.GradientStops().Append(gs0);
-                    dockGrad.GradientStops().Append(gs1);
-                    dockGrad.GradientStops().Append(gs2);
-                    shape.Fill(dockGrad);
-                    shape.Stroke(wux::Media::SolidColorBrush(
-                        winrt::Windows::UI::ColorHelper::FromArgb(static_cast<uint8_t>(68 * ease), 255, 255, 255)));
-                    shape.StrokeThickness(1.0);
-                    shape.Opacity(1.0);
-                    copy[i].modified = true;
-                    continue;
-                }
-
-                // Style 9 (Squircle Tiles) & 10 (Circular Bubbles): crystal-clear bar behind floating pills
-                if (style == 9 || style == 10) {
-                    if (copy[i].isStroke) {
-                        shape.Opacity(0.0);
-                    } else {
-                        shape.Fill(wux::Media::SolidColorBrush(
-                            winrt::Windows::UI::ColorHelper::FromArgb(2, 12, 12, 16)));
-                        shape.Opacity(1.0);
-                    }
-                    copy[i].modified = true;
                     continue;
                 }
 
@@ -963,58 +608,11 @@ private:
                 copy[i].modified = true;
             }
 
-            // Apply or restore per-item tiles / circular bubbles / tray pills
-            const uint8_t cardAlpha = static_cast<uint8_t>(std::clamp(198 + std::lround((opacityPct / 100.0) * 52.0), 170L, 248L) * ease);
-            const uint8_t cardR = (style == 9) ? 32 : 28;
-            const uint8_t cardG = (style == 9) ? 30 : 30;
-            const uint8_t cardB = (style == 9) ? 38 : 37;
-            wux::Media::SolidColorBrush cardBg(
-                winrt::Windows::UI::ColorHelper::FromArgb(cardAlpha, cardR, cardG, cardB));
-            wux::Media::SolidColorBrush cardRim(
-                winrt::Windows::UI::ColorHelper::FromArgb(static_cast<uint8_t>(52 * ease), 255, 255, 255));
-            wux::Thickness border1{1.0, 1.0, 1.0, 1.0};
-
-            for (size_t i = 0; i < cardsCopy.size(); ++i) {
-                auto fe = cardsCopy[i].fe.get();
-                if (!fe) continue;
-
-                if (style == 9 || style == 10) {
-                    const double rad = (style == 9)
-                        ? 10.0
-                        : (cardsCopy[i].role == CardRole::TaskBtn ? 21.0 : 19.0);
-                    wux::CornerRadius cr{rad, rad, rad, rad};
-                    if (cardsCopy[i].role == CardRole::BtnHighlight) {
-                        SetCardCornerOnly(fe, cr);
-                    } else if (cardsCopy[i].role == CardRole::TrayPill) {
-                        ApplyCardVisual(fe, cardBg, cardRim, border1, cr,
-                                        true, wux::Thickness{8.0, 1.0, 8.0, 1.0},
-                                        wux::Thickness{2.0, 4.0, 4.0, 4.0});
-                    } else {
-                        ApplyCardVisual(fe, cardBg, cardRim, border1, cr,
-                                        false, wux::Thickness{},
-                                        wux::Thickness{2.0, 3.0, 2.0, 3.0});
-                    }
-                    cardsCopy[i].modified = true;
-                } else if (style == 8 && cardsCopy[i].role == CardRole::BtnHighlight) {
-                    SetCardCornerOnly(fe, wux::CornerRadius{8.0, 8.0, 8.0, 8.0});
-                    cardsCopy[i].modified = true;
-                } else {
-                    if (cardsCopy[i].modified) {
-                        RestoreCardVisual(fe, cardsCopy[i]);
-                        cardsCopy[i].modified = false;
-                    }
-                }
-            }
-
             std::lock_guard<std::mutex> lock(mtx_);
             for (size_t i = 0; i < tracked_.size() && i < copy.size(); ++i) {
                 tracked_[i].modified = copy[i].modified;
             }
-            for (size_t i = 0; i < trackedCards_.size() && i < cardsCopy.size(); ++i) {
-                trackedCards_[i].modified = cardsCopy[i].modified;
-            }
-            LogTap(L"ApplyStyle ok style=%d op=%d shapes=%zu cards=%zu",
-                   style, opacityPct, copy.size(), cardsCopy.size());
+            LogTap(L"ApplyStyle ok style=%d op=%d count=%zu", style, opacityPct, copy.size());
             return true;
         } catch (winrt::hresult_error const& e) {
             LogTap(L"ApplyStyle err=0x%08X %s",
@@ -1036,9 +634,7 @@ private:
     bool timerFast_ = false;
     bool animating_ = false;
     double animFactor_ = 1.0;
-    int rescanTicks_ = 0;
     std::vector<TrackedRect> tracked_;
-    std::vector<TrackedCard> trackedCards_;
     uint32_t lastSeq_ = 0xFFFFFFFFu;
     int lastEffStyle_ = -1;
     int lastEffOpacity_ = -1;

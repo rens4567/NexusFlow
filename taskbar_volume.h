@@ -15,7 +15,7 @@ void ShowVolumeOSD(float volume, const std::wstring& appName = L"");
 void SetVolumeOsdTheme(int mode);
 
 // Taskbar styling & Windows 10/11 integration:
-// style: L"default", L"clear", L"blur", L"acrylic", L"opaque", L"newyear", L"nothing", L"theme", L"docklike", L"tiles", L"bubbles"
+// style: L"default", L"clear", L"blur", L"acrylic", L"opaque", L"newyear", L"nothing", L"theme"
 void SetTaskbarAppearanceConfig(const std::wstring& style, int opacityPct, bool dynamicOnMaximized, bool followTheme = true);
 bool GetWindowsTaskbarAutoHide();
 void SetWindowsTaskbarAutoHide(bool autoHide);

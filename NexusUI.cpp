@@ -154,17 +154,14 @@ constexpr BgChoiceDef kBgChoices[] = {
 constexpr int kBgChoiceCount = static_cast<int>(sizeof(kBgChoices) / sizeof(kBgChoices[0]));
 
 constexpr BgChoiceDef kTaskbarStyles[] = {
-    {L"default",  L"Стандартная"},
-    {L"clear",    L"Прозрачная"},
-    {L"blur",     L"Размытие (Blur)"},
-    {L"acrylic",  L"Акрил (Acrylic)"},
-    {L"opaque",   L"Тонированная"},
-    {L"newyear",  L"Новогодняя"},
-    {L"nothing",  L"Nothing (OS)"},
-    {L"theme",    L"В цвет темы"},
-    {L"docklike", L"Dock-бар (DockLike)"},
-    {L"tiles",    L"Плитки (Squircle)"},
-    {L"bubbles",  L"Пузыри (Bubbles)"},
+    {L"default", L"Стандартная"},
+    {L"clear",   L"Прозрачная"},
+    {L"blur",    L"Размытие (Blur)"},
+    {L"acrylic", L"Акрил (Acrylic)"},
+    {L"opaque",  L"Тонированная"},
+    {L"newyear", L"Новогодняя"},
+    {L"nothing", L"Nothing (OS)"},
+    {L"theme",   L"В цвет темы"},
 };
 constexpr int kTaskbarStyleCount = static_cast<int>(sizeof(kTaskbarStyles) / sizeof(kTaskbarStyles[0]));
 
@@ -276,10 +273,19 @@ D2D1_RECT_F HeaderExitRect()     { return Rect(796.0f, kHeaderPillY, 100.0f, kHe
 D2D1_RECT_F HeaderCloseRect()    { return Rect(kHeaderCloseX, kHeaderCloseY, kHeaderCloseSize, kHeaderCloseSize); }
 
 D2D1_RECT_F IslandPreviewCardRect(float scroll) {
-    return Rect(kContentLeft, kViewTop + 4.0f - scroll, kContentW, 114.0f);
+    return Rect(kContentLeft, kViewTop + 4.0f - scroll, kContentW, 142.0f);
+}
+D2D1_RECT_F IslandPreviewHideBtnRect(const D2D1_RECT_F& card) {
+    return Rect(card.right - 260.0f, card.top + 102.0f, 124.0f, 30.0f);
+}
+D2D1_RECT_F IslandPreviewLineBtnRect(const D2D1_RECT_F& card) {
+    return Rect(card.right - 130.0f, card.top + 102.0f, 116.0f, 30.0f);
+}
+D2D1_RECT_F IslandPreviewStatsBtnRect(const D2D1_RECT_F& card) {
+    return Rect(card.left + 26.0f, card.bottom - 42.0f, 186.0f, 26.0f);
 }
 D2D1_RECT_F IslandCityBarRect(float scroll) {
-    return Rect(kContentLeft, kViewTop + 128.0f - scroll, kContentW, 74.0f);
+    return Rect(kContentLeft, kViewTop + 156.0f - scroll, kContentW, 74.0f);
 }
 D2D1_RECT_F IslandCityInputRect(const D2D1_RECT_F& bar) {
     return D2D1::RectF(bar.left + 20.0f, bar.top + 28.0f, bar.right - 166.0f, bar.bottom - 10.0f);
@@ -436,6 +442,12 @@ D2D1_RECT_F WeatherSearchBtnRect(const D2D1_RECT_F& row) {
 D2D1_RECT_F WeatherRefreshBtnRect(const D2D1_RECT_F& row) {
     return Rect(row.right - 144.0f, row.top + 10.0f, 124.0f, 32.0f);
 }
+D2D1_RECT_F PhoneSendMsgInputRect(const D2D1_RECT_F& card) {
+    return D2D1::RectF(card.left + 20.0f, card.top + 31.0f, card.right - 156.0f, card.top + 69.0f);
+}
+D2D1_RECT_F PhoneSendMsgBtnRect(const D2D1_RECT_F& card) {
+    return D2D1::RectF(card.right - 144.0f, card.top + 32.0f, card.right - 20.0f, card.top + 68.0f);
+}
 
 D2D1_RECT_F AboutBannerMusicRect(float scrollAbout) {
     return Rect(kContentLeft + 24.0f, 184.0f - scrollAbout + 98.0f, 236.0f, 32.0f);
@@ -567,9 +579,9 @@ constexpr float kRowsAcc0[9]  = {52, 52, 52, 52, 52, 52, 52, 52, 52};
 constexpr float kRowsAcc1[5]  = {52, 54, 54, 76, 76};
 constexpr float kRowsAcc2[7]  = {52, 54, 52, 52, 52, 52, 52};
 constexpr float kRowsAcc3[5]  = {52, 52, 52, 52, 54};
-constexpr float kRowsAcc4[5]  = {52, 52, 54, 52, 52};
+constexpr float kRowsAcc4[6]  = {52, 52, 54, 52, 52, 52};
 constexpr float kRowsAcc5[7]  = {52, 52, 52, 52, 52, 54, 54};
-constexpr float kRowsAcc6[14] = {52, 52, 52, 52, 52, 52, 52, 52, 52, 52, 52, 52, 52, 52};
+constexpr float kRowsAcc6[15] = {52, 52, 52, 52, 52, 52, 52, 52, 52, 52, 52, 52, 52, 52, 54};
 constexpr float kRowsAcc7[13] = {52, 52, 52, 52, 52, 52, 52, 52, 52, 52, 52, 54, 52};
 constexpr float kRowsAcc8[8]  = {52, 54, 52, 52, 52, 52, 52, 54};
 constexpr float kRowsAcc9[2]  = {76, 54};
@@ -578,15 +590,16 @@ constexpr float kRowsAcc11[5] = {52, 52, 52, 52, 52};
 constexpr float kRowsAcc12[2] = {54, 54};
 constexpr float kRowsAcc13[9] = {52, 52, 52, 52, 52, 52, 52, 54, 54};
 constexpr float kRowsAcc14[4] = {52, 52, 76, 54};
+constexpr float kRowsAcc15[6] = {52, 54, 58, 76, 54, 58};
 
-constexpr AccSpec kAccSpecs[15] = {
+constexpr AccSpec kAccSpecs[16] = {
     { 0, 0, L"Поведение и внешний вид карточек", L"Рамки, выделение Alt+Tab, шрифт (вкл. Ndot57), группировка и задержка", 9, kRowsAcc0},
     { 1, 0, L"Звук переключения и списки программ", L"Мелодии, громкость переключения, скрытие и закрепление программ", 5, kRowsAcc1},
     { 2, 1, L"Оформление, прозрачность и громкость", L"Стиль Панели задач (вкл. Nothing и тема), колесо громкости и автоскрытие", 7, kRowsAcc2},
     { 3, 1, L"Виджет батарей и характеристик ПК", L"Мониторинг CPU/GPU/RAM, заряда мыши/наушников, акцент и редактор", 5, kRowsAcc3},
-    { 4, 2, L"Основные настройки Динамического острова", L"Режим показа вверху экрана, размер текста, показ в играх и клавиши", 5, kRowsAcc4},
+    { 4, 2, L"Основные настройки Динамического острова", L"Режим показа вверху экрана, размер текста, авто-линия в браузере и клавиши", 6, kRowsAcc4},
     { 5, 2, L"Скин, цветовой акцент, стекло и тема острова", L"Синхронизация с темой (Nothing/OLED/Стекло), акцент, размытие и прозрачность", 7, kRowsAcc5},
-    { 6, 2, L"События и модули на острове", L"Музыка, питомец, загрузки, пинг/GPU° в играх, быстрые действия и заметки", 14, kRowsAcc6},
+    { 6, 2, L"События и модули на острове", L"Музыка, питомец, загрузки, пинг/GPU° в играх, заметки и статистика дня", 15, kRowsAcc6},
     { 7, 3, L"Виджеты на рабочем столе (карточки и автопапки)", L"Включайте нужные карточки · перетаскиваются мышкой по рабочему столу", 13, kRowsAcc7},
     { 8, 3, L"Стиль стекла, физика «желе» и Win+D", L"Прозрачность карточек, Z-Order при сворачивании окон и масштаб", 8, kRowsAcc8},
     { 9, 3, L"Город и обновление погоды", L"Open-Meteo · актуальный прогноз и осадки без ключа API", 2, kRowsAcc9},
@@ -595,13 +608,14 @@ constexpr AccSpec kAccSpecs[15] = {
     {12, 5, L"Персонализация: курсоры и цвет выделения", L"Отдельные экраны для наборов курсоров и системного цвета рамок", 2, kRowsAcc12},
     {13, 5, L"Окно настроек, растяг и память", L"Жидкое стекло, коррекция 1440×1080, автозапуск и ОЗУ", 9, kRowsAcc13},
     {14, 2, L"Телефон на Острове и питание ПК (Wi-Fi)", L"Уведомления с телефона + дистанционное выключение/включение ПК", 4, kRowsAcc14},
+    {15, 2, L"Обмен текстами и файлами с телефоном (Wi-Fi)", L"Большие тексты ↔ буфер ПК и прямые файлы без сжатия", 6, kRowsAcc15},
 };
 
 constexpr float kAccHeaderH = 60.0f;
 constexpr float kAccGap = 12.0f;
 
 float AccBodyHeight(int accId) {
-    if (accId < 0 || accId >= 15) return 0.0f;
+    if (accId < 0 || accId >= 16) return 0.0f;
     float sum = 0.0f;
     for (int i = 0; i < kAccSpecs[accId].rowCount; ++i) {
         sum += kAccSpecs[accId].rowHeights[i];
@@ -610,7 +624,7 @@ float AccBodyHeight(int accId) {
 }
 
 float AccTotalHeight(int accId, const std::array<float, 16>& accAnim) {
-    if (accId < 0 || accId >= 15) return 0.0f;
+    if (accId < 0 || accId >= 16) return 0.0f;
     const float ease = SmoothStep01(accAnim[accId]);
     return kAccHeaderH + AccBodyHeight(accId) * ease;
 }
@@ -632,14 +646,14 @@ float BuildTabAccordions(int tab, float scroll, const std::array<float, 16>& acc
         // Style card (60) + 12 + theme tiles (76+8+76=160) + 12
         y += kStyleCardHeight + 12.0f + (kThemeTileHeight * 2.0f + kThemeTileGapY) + 14.0f;
     } else if (tab == 2) {
-        // Live Dynamic Island preview (114) + gap (10) + Weather city bar (74) + 14
-        y += 114.0f + 10.0f + 74.0f + 14.0f;
+        // Live Dynamic Island preview (142) + gap (10) + Weather city bar (74) + 14
+        y += 142.0f + 10.0f + 74.0f + 14.0f;
     } else if (tab == 4) {
         // 4 festive presets (76) + 14
         y += 76.0f + 14.0f;
     }
 
-    for (int i = 0; i < 15; ++i) {
+    for (int i = 0; i < 16; ++i) {
         if (kAccSpecs[i].tab != tab) continue;
         AccPlacement ap;
         ap.id = i;
@@ -1041,7 +1055,7 @@ bool NexusUI::Initialize(HWND hwnd) {
             true,  false, false, // Tab 3
             true,  true,  // Tab 4
             true,  true,  // Tab 5
-            true,  false  // Tab 2 Phone Wi-Fi
+            true,  true   // Tab 2 Phone Wi-Fi & Transfer
         };
         for (int i = 0; i < 16; ++i) {
             accOpen_[i] = kDefaultAccOpen[i];
@@ -1135,6 +1149,10 @@ void NexusUI::SyncToggleTargetsImmediate() {
     toggleAnim_[59] = data_.islandDownloads ? 1.0f : 0.0f;
     toggleAnim_[60] = data_.islandGameStats ? 1.0f : 0.0f;
     toggleAnim_[61] = data_.islandTools ? 1.0f : 0.0f;
+    toggleAnim_[62] = data_.garlandOverApps ? 1.0f : 0.0f;
+    toggleAnim_[63] = data_.islandInGames ? 1.0f : 0.0f;
+    toggleAnim_[64] = data_.phoneAutoAcceptFiles ? 1.0f : 0.0f;
+    toggleAnim_[65] = data_.islandBrowserLine ? 1.0f : 0.0f;
 }
 
 static int NormalizeThemeId(int themeId) {
@@ -1241,6 +1259,46 @@ void NexusUI::SetPhoneBridgeInfo(const std::wstring& status, bool connected) {
     if (currentPage_ == AppPage::Settings && activeTab_ == 2) Repaint();
 }
 
+void NexusUI::SetPhoneTransferInfo(const PhoneTransferUiInfo& info) {
+    if (phoneTransfer_.autoAcceptFiles == info.autoAcceptFiles &&
+        phoneTransfer_.receiveDir == info.receiveDir &&
+        phoneTransfer_.lastReceivedText == info.lastReceivedText &&
+        phoneTransfer_.lastReceivedFilePath == info.lastReceivedFilePath &&
+        phoneTransfer_.lastTransferStatus == info.lastTransferStatus &&
+        phoneTransfer_.hasPendingOffer == info.hasPendingOffer &&
+        phoneTransfer_.pendingOfferName == info.pendingOfferName &&
+        phoneTransfer_.pendingOfferBytes == info.pendingOfferBytes &&
+        phoneTransfer_.xferActive == info.xferActive &&
+        phoneTransfer_.xferDone == info.xferDone &&
+        phoneTransfer_.xferTotal == info.xferTotal) {
+        return;
+    }
+    phoneTransfer_ = info;
+    if (currentPage_ == AppPage::Settings && activeTab_ == 2) Repaint();
+}
+
+void NexusUI::SetIslandRuntimeState(bool manuallyHidden, bool lineCollapsed) {
+    if (islandManuallyHidden_ == manuallyHidden && islandLineCollapsed_ == lineCollapsed) return;
+    islandManuallyHidden_ = manuallyHidden;
+    islandLineCollapsed_ = lineCollapsed;
+    if (currentPage_ == AppPage::Settings && activeTab_ == 2) Repaint();
+}
+
+void NexusUI::SetNotifStatsInfo(const NotifStatsUiInfo& stats) {
+    if (notifStats_.totalToday == stats.totalToday &&
+        notifStats_.phoneToday == stats.phoneToday &&
+        notifStats_.pcToday == stats.pcToday &&
+        notifStats_.recent.size() == stats.recent.size() &&
+        notifStats_.dateStr == stats.dateStr) {
+        return;
+    }
+    notifStats_ = stats;
+    ClampScroll();
+    if (currentPage_ == AppPage::NotifStats || (currentPage_ == AppPage::Settings && activeTab_ == 2)) {
+        Repaint();
+    }
+}
+
 int NexusUI::AnimationStyleCount() { return kAnimationStyleCount; }
 const wchar_t* NexusUI::AnimationStyleKeyAt(int index) {
     if (index < 0 || index >= kAnimationStyleCount) return kAnimationStyles[0].key;
@@ -1280,7 +1338,7 @@ bool NexusUI::TickAnimations(float dt) {
     const float kAcc = std::clamp(clampedDt * 15.0f, 0.10f, 1.0f);
     bool moving = false;
 
-    const float targets[64] = {
+    const float targets[66] = {
         data_.frameFx ? 1.0f : 0.0f,
         data_.shadows ? 1.0f : 0.0f,
         data_.syncWindowsTheme ? 1.0f : 0.0f,
@@ -1344,10 +1402,12 @@ bool NexusUI::TickAnimations(float dt) {
         data_.islandGameStats ? 1.0f : 0.0f,
         data_.islandTools ? 1.0f : 0.0f,
         data_.garlandOverApps ? 1.0f : 0.0f,
-        data_.islandInGames ? 1.0f : 0.0f
+        data_.islandInGames ? 1.0f : 0.0f,
+        data_.phoneAutoAcceptFiles ? 1.0f : 0.0f,
+        data_.islandBrowserLine ? 1.0f : 0.0f
     };
 
-    for (int i = 0; i < 64; ++i) {
+    for (int i = 0; i < 66; ++i) {
         const float diff = targets[i] - toggleAnim_[i];
         if (std::fabs(diff) > 0.004f) {
             toggleAnim_[i] += diff * k;
@@ -1357,7 +1417,7 @@ bool NexusUI::TickAnimations(float dt) {
         }
     }
 
-    for (int i = 0; i < 15; ++i) {
+    for (int i = 0; i < 16; ++i) {
         const float tgt = accOpen_[i] ? 1.0f : 0.0f;
         const float diff = tgt - accAnim_[i];
         if (std::fabs(diff) > 0.004f) {
@@ -1422,6 +1482,7 @@ bool NexusUI::TickAnimations(float dt) {
     stepScroll(scrollMain_, scrollMainTarget_);
     stepScroll(scrollCursors_, scrollCursorsTarget_);
     stepScroll(scrollAbout_, scrollAboutTarget_);
+    stepScroll(scrollNotifStats_, scrollNotifStatsTarget_);
 
     animating_ = moving;
     if (moving) Repaint();
@@ -1475,6 +1536,18 @@ int NexusUI::HitZoneId(float px, float py) const {
         if (HitTest(SubFooterBackRect(), px, py)) return 25;
         return 0;
     }
+    if (currentPage_ == AppPage::NotifStats) {
+        if (HitTest(SubBackRect(), px, py)) return 20;
+        if (HitTest(MemoryClearBtnRect(), px, py)) return 26;
+        if (HitTest(SubFooterBackRect(), px, py)) return 25;
+        for (int i = 0; i < 3; ++i) {
+            if (HitTest(Rect(kContentLeft + i * 138.0f, 418.0f, 128.0f, 30.0f), px, py)) return 1310 + i;
+        }
+        if (py >= 460.0f && py <= kViewBottom && px >= kContentLeft && px <= kContentRight) {
+            return 1320;
+        }
+        return 0;
+    }
     if (currentPage_ == AppPage::TaskbarEditor) {
         if (HitTest(SubBackRect(), px, py)) return 20;
         if (HitTest(MemoryClearBtnRect(), px, py)) return 901;
@@ -1526,6 +1599,10 @@ int NexusUI::HitZoneId(float px, float py) const {
         if (HitTest(StyleCardRect(scrollMain_), px, py)) return 50;
         for (int i = 0; i < kThemeTileCount; ++i) if (HitTest(ThemeTileRect(i, scrollMain_), px, py)) return 60 + i;
     } else if (activeTab_ == 2) {
+        const D2D1_RECT_F prevR = IslandPreviewCardRect(scrollMain_);
+        if (HitTest(IslandPreviewHideBtnRect(prevR), px, py)) return 1260;
+        if (HitTest(IslandPreviewLineBtnRect(prevR), px, py)) return 1261;
+        if (HitTest(IslandPreviewStatsBtnRect(prevR), px, py)) return 1262;
         const D2D1_RECT_F cityBar = IslandCityBarRect(scrollMain_);
         if (HitTest(IslandCitySearchBtnRect(cityBar), px, py)) return 1250;
         const D2D1_RECT_F cin = IslandCityInputRect(cityBar);
@@ -1579,6 +1656,16 @@ int NexusUI::HitZoneId(float px, float py) const {
                     if (HitTest(WeatherSearchBtnRect(rr), px, py)) return 3000 + ap.id * 100 + r * 10 + 1;
                     if (HitTest(WeatherRefreshBtnRect(rr), px, py)) return 3000 + ap.id * 100 + r * 10 + 2;
                 }
+                if (ap.id == 15) {
+                    if (r == 1 || r == 2 || r == 5) {
+                        if (HitTest(WeatherSearchBtnRect(rr), px, py)) return 3000 + ap.id * 100 + r * 10 + 1;
+                        if (HitTest(WeatherRefreshBtnRect(rr), px, py)) return 3000 + ap.id * 100 + r * 10 + 2;
+                    } else if (r == 3) {
+                        const D2D1_RECT_F inR = PhoneSendMsgInputRect(rr);
+                        if (HitTest(InputClearRect(inR), px, py)) return 3000 + ap.id * 100 + r * 10 + 1;
+                        if (HitTest(PhoneSendMsgBtnRect(rr), px, py)) return 3000 + ap.id * 100 + r * 10 + 2;
+                    }
+                }
                 return 3000 + ap.id * 100 + r * 10;
             }
         }
@@ -1603,9 +1690,10 @@ bool NexusUI::IsPointOverInput(int x, int y) const {
     for (const auto& ap : aps) {
         if (ap.ease <= 0.75f || !HitTest(ap.bodyClip, px, py)) continue;
         for (int r = 0; r < static_cast<int>(ap.rows.size()); ++r) {
-            const bool isInput = (ap.id == 1 && (r == 3 || r == 4)) || (ap.id == 9 && r == 0) || (ap.id == 14 && r == 2);
+            const bool isInput = (ap.id == 1 && (r == 3 || r == 4)) || (ap.id == 9 && r == 0) ||
+                                 (ap.id == 14 && r == 2) || (ap.id == 15 && r == 3);
             if (!isInput) continue;
-            const D2D1_RECT_F inR = InputBoxInnerRect(ap.rows[r]);
+            const D2D1_RECT_F inR = (ap.id == 15 && r == 3) ? PhoneSendMsgInputRect(ap.rows[r]) : InputBoxInnerRect(ap.rows[r]);
             if (HitTest(inR, px, py) && !HitTest(InputClearRect(inR), px, py)) return true;
         }
     }
@@ -1640,6 +1728,18 @@ float NexusUI::MaxScrollForFestive() const {
     return MaxScrollForTab(4);
 }
 
+float NexusUI::MaxScrollForNotifStats() const {
+    int count = 0;
+    for (const auto& e : notifStats_.recent) {
+        if (notifFilterMode_ == 1 && e.origin != L"Телефон") continue;
+        if (notifFilterMode_ == 2 && e.origin != L"ПК") continue;
+        ++count;
+    }
+    const float listH = kViewBottom - 462.0f;
+    const float contentH = 4.0f + static_cast<float>(count) * 62.0f;
+    return std::max(0.0f, contentH - listH);
+}
+
 void NexusUI::ClampScroll() {
     const float maxM = MaxScrollForTab(activeTab_);
     scrollMainTarget_ = std::clamp(scrollMainTarget_, 0.0f, maxM);
@@ -1652,6 +1752,10 @@ void NexusUI::ClampScroll() {
     const float maxA = MaxScrollForAbout();
     scrollAboutTarget_ = std::clamp(scrollAboutTarget_, 0.0f, maxA);
     scrollAbout_ = std::clamp(scrollAbout_, 0.0f, maxA);
+
+    const float maxN = MaxScrollForNotifStats();
+    scrollNotifStatsTarget_ = std::clamp(scrollNotifStatsTarget_, 0.0f, maxN);
+    scrollNotifStats_ = std::clamp(scrollNotifStats_, 0.0f, maxN);
 }
 
 void NexusUI::ClearFocus() {
@@ -1667,6 +1771,7 @@ std::wstring* NexusUI::FocusedStringPtr() {
     if (focusedInput_ == 1) return &data_.pinnedWindows;
     if (focusedInput_ == 2) return &data_.weatherSearchQuery;
     if (focusedInput_ == 3) return &data_.phonePairCode;
+    if (focusedInput_ == 4) return &data_.phoneSendText;
     return nullptr;
 }
 
@@ -1675,6 +1780,7 @@ const std::wstring* NexusUI::FocusedStringPtr() const {
     if (focusedInput_ == 1) return &data_.pinnedWindows;
     if (focusedInput_ == 2) return &data_.weatherSearchQuery;
     if (focusedInput_ == 3) return &data_.phonePairCode;
+    if (focusedInput_ == 4) return &data_.phoneSendText;
     return nullptr;
 }
 
@@ -2392,24 +2498,53 @@ void NexusUI::DrawIslandPreviewCard(const D2D1_RECT_F& card) {
 
     drawMockCapsule(rPill);
     DrawLabel(L"12:45", rPill, subtitleFormat_, pillFg);
-    DrawLabel((L"Превью в реальном времени · Город: " + data_.weatherCity).c_str(),
-              D2D1::RectF(stage.left + 12.0f, pill.bottom + 8.0f, stage.right - 12.0f, stage.bottom - 4.0f),
-              subtitleFormat_, isLight ? NexusTheme::C255(48, 56, 72) : NexusTheme::C255(168, 178, 196));
+    const D2D1_RECT_F statsBtn = IslandPreviewStatsBtnRect(card);
+    const bool hovStats = HitTest(statsBtn, hoverX_, hoverY_);
+    FillRound(statsBtn, 9.0f, hovStats ? theme_.accent : NexusTheme::WithA(theme_.panel2, 0.82f));
+    StrokeRound(statsBtn, 9.0f, hovStats ? theme_.accent : NexusTheme::WithA(accent, 0.55f), 1.0f);
+    std::wstring stBtnLbl = L"Статистика (" + std::to_wstring(notifStats_.totalToday) + L") ›";
+    DrawLabel(stBtnLbl.c_str(), statsBtn, subtitleFormat_, hovStats ? theme_.accentText : theme_.text);
+
+    DrawLabel((L"Превью · Город: " + data_.weatherCity).c_str(),
+              D2D1::RectF(statsBtn.right + 12.0f, pill.bottom + 14.0f, stage.right - 12.0f, stage.bottom - 8.0f),
+              subtitleFormat_, isLight ? NexusTheme::C255(48, 56, 72) : NexusTheme::C255(168, 178, 196),
+              DWRITE_TEXT_ALIGNMENT_LEADING);
 
     static const wchar_t* kSkins[4] = {L"Жидкое стекло", L"Nothing", L"Неон OLED", L"Матовый"};
     static const wchar_t* kAccs[6] = {L"Авто", L"Nothing Красный", L"Голубой", L"Изумруд", L"Золото", L"Монохром"};
     const float rx = stage.right + 16.0f;
-    DrawLabel(L"Предпросмотр Острова", Rect(rx, card.top + 14.0f, card.right - rx - 14.0f, 22.0f),
+    DrawLabel(L"Предпросмотр Острова", Rect(rx, card.top + 12.0f, card.right - rx - 14.0f, 22.0f),
               pillFormat_, theme_.text, DWRITE_TEXT_ALIGNMENT_LEADING);
     DrawLabel((std::wstring(L"Скин: ") + kSkins[std::clamp(effSkin, 0, 3)]).c_str(),
-              Rect(rx, card.top + 40.0f, card.right - rx - 14.0f, 20.0f),
+              Rect(rx, card.top + 36.0f, card.right - rx - 14.0f, 20.0f),
               subtitleFormat_, accent, DWRITE_TEXT_ALIGNMENT_LEADING);
     DrawLabel((std::wstring(L"Акцент: ") + (useThemeSync ? theme_.name : kAccs[std::clamp(data_.islandAccent, 0, 5)])).c_str(),
-              Rect(rx, card.top + 60.0f, card.right - rx - 14.0f, 20.0f),
+              Rect(rx, card.top + 56.0f, card.right - rx - 14.0f, 20.0f),
               subtitleFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_LEADING);
-    DrawLabel(data_.islandEnabled ? L"Статус: включён" : L"Статус: отключён",
-              Rect(rx, card.top + 82.0f, card.right - rx - 14.0f, 20.0f),
-              subtitleFormat_, data_.islandEnabled ? theme_.accent : theme_.muted, DWRITE_TEXT_ALIGNMENT_LEADING);
+    const bool islandOffNow = !data_.islandEnabled || islandManuallyHidden_;
+    const wchar_t* stTxt = !data_.islandEnabled ? L"Статус: отключён"
+                          : (islandManuallyHidden_ ? L"Статус: скрыт (Ctrl+Alt+I)"
+                          : (islandLineCollapsed_ ? L"Статус: в линии" : L"Статус: включён"));
+    DrawLabel(stTxt,
+              Rect(rx, card.top + 76.0f, card.right - rx - 14.0f, 20.0f),
+              subtitleFormat_, islandOffNow ? theme_.danger : theme_.accent, DWRITE_TEXT_ALIGNMENT_LEADING);
+
+    const D2D1_RECT_F hideBtn = IslandPreviewHideBtnRect(card);
+    const D2D1_RECT_F lineBtn = IslandPreviewLineBtnRect(card);
+    const bool hovHide = HitTest(hideBtn, hoverX_, hoverY_);
+    const bool hovLine = HitTest(lineBtn, hoverX_, hoverY_);
+    FillRound(hideBtn, 9.0f,
+              hovHide ? (islandOffNow ? theme_.accent : theme_.danger)
+                      : (islandOffNow ? NexusTheme::WithA(theme_.accent, 0.22f) : theme_.panel2));
+    StrokeRound(hideBtn, 9.0f, hovHide ? (islandOffNow ? theme_.accent : theme_.danger) : theme_.borderStrong, 1.0f);
+    DrawLabel(islandOffNow ? L"Показать Остров" : L"Скрыть Остров", hideBtn, subtitleFormat_,
+              hovHide ? (islandOffNow ? theme_.accentText : theme_.dangerText) : theme_.text);
+
+    FillRound(lineBtn, 9.0f,
+              hovLine ? theme_.accent : (islandLineCollapsed_ ? NexusTheme::WithA(theme_.accent, 0.22f) : theme_.panel2));
+    StrokeRound(lineBtn, 9.0f, hovLine ? theme_.accent : theme_.borderStrong, 1.0f);
+    DrawLabel(islandLineCollapsed_ ? L"Развернуть" : L"В линию", lineBtn, subtitleFormat_,
+              hovLine ? theme_.accentText : theme_.text);
 }
 
 void NexusUI::DrawCityGateOverlay() {
@@ -2626,7 +2761,7 @@ void NexusUI::DrawTabContent() {
                 }
             } else if (ap.id == 2) {
                 switch (r) {
-                case 0: DrawSubPillRow(rr, L"Стиль Панели задач (Win 10 / 11)", L"DockLike, Плитки, Пузыри, Blur, Acrylic, Nothing (OS) или В цвет темы", TaskbarLabelForKey(data_.taskbarStyle), hovR, hair); break;
+                case 0: DrawSubPillRow(rr, L"Стиль Панели задач (Win 10 / 11)", L"Прозрачная, Blur, Acrylic, Nothing (OS) или В цвет темы", TaskbarLabelForKey(data_.taskbarStyle), hovR, hair); break;
                 case 1: DrawSubSliderRow(rr, L"Прозрачность и плотность тона", L"0% — полностью прозрачная · 100% — плотная", data_.taskbarOpacity, 0, 100, L"%", HitTest(SoundVolHitRect(rr), hoverX_, hoverY_), hair); break;
                 case 2: DrawSubToggleRow(rr, L"Менять фон при развёрнутых окнах", L"Возвращать системный фон, если окно на весь экран", data_.taskbarDynamic, toggleAnim_[9], hovR, hair); break;
                 case 3: {
@@ -2657,6 +2792,7 @@ void NexusUI::DrawTabContent() {
                 case 2: DrawSubSliderRow(rr, L"Масштаб текста и значков острова", L"Размер контента (80–140%)", data_.islandFontScale, 80, 140, L"%", HitTest(SoundVolHitRect(rr), hoverX_, hoverY_), hair); break;
                 case 3: DrawSubToggleRow(rr, L"Горячие клавиши (Ctrl+Alt+I / Ctrl+Alt+L)", L"Ctrl+Alt+I — скрыть/показать · Ctrl+Alt+L — свернуть в линию", data_.islandHotkey, toggleAnim_[53], hovR, hair); break;
                 case 4: DrawSubToggleRow(rr, L"Показывать Остров поверх игр", L"Полный Остров (музыка, тосты, звонки, заметки) не прячется в полноэкранных играх", data_.islandInGames, toggleAnim_[63], hovR, hair); break;
+                case 5: DrawSubToggleRow(rr, L"Сворачивать в линию в браузере", L"В Chrome, Edge, Firefox, Яндекс сам уходит в линию и вылазит при уведомлении", data_.islandBrowserLine, toggleAnim_[65], hovR, hair); break;
                 }
             } else if (ap.id == 5) {
                 static const wchar_t* kIslandSkins[4] = {L"Жидкое стекло", L"Nothing (точки)", L"Неон OLED", L"Матовый минимал"};
@@ -2692,6 +2828,13 @@ void NexusUI::DrawTabContent() {
                 case 11: DrawSubToggleRow(rr, L"Индикатор загрузок (Браузер и Steam)", L"Прогресс-полоса скачивания прямо по нижнему контуру Острова", data_.islandDownloads, toggleAnim_[59], hovR, hair); break;
                 case 12: DrawSubToggleRow(rr, L"Монитор GPU° и Пинга (в играх)", L"Показывает температуру GPU и пинг (мс) только поверх полноэкранных игр", data_.islandGameStats, toggleAnim_[60], hovR, hair); break;
                 case 13: DrawSubToggleRow(rr, L"Быстрый переводчик RU↔EN и заметки", L"Ctrl+Alt+T — перевод/расчёт · Ctrl+Alt+N — заметка-стикер на Остров", data_.islandTools, toggleAnim_[61], hovR, hair); break;
+                case 14: {
+                    std::wstring stLbl = L"Сегодня: " + std::to_wstring(notifStats_.totalToday) + L" ›";
+                    drawSubAction(rr, L"Статистика и лента уведомлений дня",
+                                  L"Кто, когда, откуда писал · графики активности и история сообщений",
+                                  stLbl.c_str(), hovR, hair, true);
+                    break;
+                }
                 }
             } else if (ap.id == 7) {
                 static const wchar_t* kNyCont[4] = {L"Только дата", L"Обратный отсчёт", L"Дата + отсчёт", L"Компакт"};
@@ -2835,6 +2978,140 @@ void NexusUI::DrawTabContent() {
                               subtitleFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_LEADING);
                     drawSubBtn(WeatherSearchBtnRect(rr), L"Подключить", true);
                     drawSubBtn(WeatherRefreshBtnRect(rr), L"Отвязать", false);
+                    break;
+                }
+                }
+            } else if (ap.id == 15) {
+                switch (r) {
+                case 0:
+                    DrawSubToggleRow(rr, L"Автоприём файлов с телефона",
+                                     L"Если выкл. — файлы принимаются в этом разделе по кнопке «Принять»",
+                                     data_.phoneAutoAcceptFiles, toggleAnim_[64], hovR, hair);
+                    break;
+                case 1: {
+                    if (hair) {
+                        brush_->SetColor(NexusTheme::WithA(theme_.border, 0.72f));
+                        renderTarget_->DrawLine(D2D1::Point2F(rr.left + 16.0f, rr.top),
+                                                D2D1::Point2F(rr.right - 16.0f, rr.top), brush_, 1.0f);
+                    }
+                    std::wstring dirShow = phoneTransfer_.receiveDir.empty() ? L"Загрузки\\NexusFlow" : phoneTransfer_.receiveDir;
+                    if (dirShow.size() > 46) dirShow = L"…" + dirShow.substr(dirShow.size() - 45);
+                    DrawLabel(L"Папка сохранения файлов",
+                              D2D1::RectF(rr.left + 24.0f, rr.top + 5.0f, rr.right - 302.0f, rr.top + 28.0f),
+                              pillFormat_, theme_.text, DWRITE_TEXT_ALIGNMENT_LEADING);
+                    DrawLabel(dirShow.c_str(),
+                              D2D1::RectF(rr.left + 24.0f, rr.top + 27.0f, rr.right - 302.0f, rr.bottom - 4.0f),
+                              subtitleFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_LEADING);
+                    drawSubBtn(WeatherSearchBtnRect(rr), L"Выбрать", false);
+                    drawSubBtn(WeatherRefreshBtnRect(rr), L"Открыть", false);
+                    break;
+                }
+                case 2: {
+                    brush_->SetColor(NexusTheme::WithA(theme_.border, 0.72f));
+                    renderTarget_->DrawLine(D2D1::Point2F(rr.left + 16.0f, rr.top),
+                                            D2D1::Point2F(rr.right - 16.0f, rr.top), brush_, 1.0f);
+                    std::wstring hdr = phoneTransfer_.lastReceivedText.empty()
+                        ? L"Тексты с телефона (пока пусто)"
+                        : (L"Принят текст (" + std::to_wstring(phoneTransfer_.lastReceivedText.size()) + L" симв.)");
+                    std::wstring snip = phoneTransfer_.lastReceivedText.empty()
+                        ? L"Скопируйте/отправьте большой текст в приложении на телефоне"
+                        : phoneTransfer_.lastReceivedText;
+                    for (auto& ch : snip) if (ch == L'\r' || ch == L'\n' || ch == L'\t') ch = L' ';
+                    if (snip.size() > 54) snip = snip.substr(0, 53) + L"…";
+                    DrawLabel(hdr.c_str(),
+                              D2D1::RectF(rr.left + 24.0f, rr.top + 6.0f, rr.right - 302.0f, rr.top + 28.0f),
+                              pillFormat_, theme_.text, DWRITE_TEXT_ALIGNMENT_LEADING);
+                    DrawLabel(snip.c_str(),
+                              D2D1::RectF(rr.left + 24.0f, rr.top + 29.0f, rr.right - 302.0f, rr.bottom - 4.0f),
+                              subtitleFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_LEADING);
+                    drawSubBtn(WeatherSearchBtnRect(rr), L"Копировать", false);
+                    drawSubBtn(WeatherRefreshBtnRect(rr), L"Буфер → Тел", true);
+                    break;
+                }
+                case 3: {
+                    brush_->SetColor(NexusTheme::WithA(theme_.border, 0.72f));
+                    renderTarget_->DrawLine(D2D1::Point2F(rr.left + 16.0f, rr.top),
+                                            D2D1::Point2F(rr.right - 16.0f, rr.top), brush_, 1.0f);
+                    DrawLabel(L"Отправить сообщение / текст на телефон",
+                              D2D1::RectF(rr.left + 24.0f, rr.top + 7.0f, rr.right - 24.0f, rr.top + 27.0f),
+                              pillFormat_, theme_.text, DWRITE_TEXT_ALIGNMENT_LEADING);
+                    const D2D1_RECT_F inR = PhoneSendMsgInputRect(rr);
+                    const bool foc = (focusedInput_ == 4);
+                    FillRound(inR, 10.0f, theme_.inputBg);
+                    StrokeRound(inR, 10.0f, foc ? theme_.accent : (foc ? theme_.borderStrong : theme_.border), foc ? 1.5f : 1.0f);
+                    std::wstring val = data_.phoneSendText;
+                    if (val.size() > 64) val = L"…" + val.substr(val.size() - 63);
+                    const bool empty = val.empty();
+                    if (empty && !foc) {
+                        DrawLabel(L"Введите или вставьте (Ctrl+V) большой текст · Enter",
+                                  D2D1::RectF(inR.left + 12.0f, inR.top, inR.right - 36.0f, inR.bottom),
+                                  subtitleFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_LEADING);
+                    } else {
+                        std::wstring disp = val + ((foc && !inputAllSelected_ && (GetTickCount64() / 520) % 2 == 0) ? L"|" : L"");
+                        DrawLabel(disp.c_str(),
+                                  D2D1::RectF(inR.left + 12.0f, inR.top, inR.right - 36.0f, inR.bottom),
+                                  subtitleFormat_, theme_.text, DWRITE_TEXT_ALIGNMENT_LEADING);
+                    }
+                    if (!data_.phoneSendText.empty()) {
+                        const D2D1_RECT_F clR = InputClearRect(inR);
+                        DrawLabel(L"×", clR, pillFormat_, HitTest(clR, hoverX_, hoverY_) ? theme_.text : theme_.muted);
+                    }
+                    drawSubBtn(PhoneSendMsgBtnRect(rr), L"Отправить", true);
+                    break;
+                }
+                case 4:
+                    drawSubAction(rr, L"Отправить файл на телефон (без сжатия)",
+                                  L"Любой размер по Wi-Fi · можно также перетащить файл в это окно",
+                                  L"Выбрать файл", hovR, hair, true);
+                    break;
+                case 5: {
+                    brush_->SetColor(NexusTheme::WithA(theme_.border, 0.72f));
+                    renderTarget_->DrawLine(D2D1::Point2F(rr.left + 16.0f, rr.top),
+                                            D2D1::Point2F(rr.right - 16.0f, rr.top), brush_, 1.0f);
+                    if (phoneTransfer_.hasPendingOffer) {
+                        wchar_t szb[64]{};
+                        double mb = phoneTransfer_.pendingOfferBytes / 1048576.0;
+                        if (mb >= 1.0) _snwprintf_s(szb, _TRUNCATE, L"%.1f МБ", mb);
+                        else _snwprintf_s(szb, _TRUNCATE, L"%llu КБ", static_cast<unsigned long long>(std::max<uint64_t>(1, phoneTransfer_.pendingOfferBytes / 1024ULL)));
+                        std::wstring ttl = L"Входящий файл: " + phoneTransfer_.pendingOfferName + L" (" + szb + L")";
+                        DrawLabel(ttl.c_str(),
+                                  D2D1::RectF(rr.left + 24.0f, rr.top + 6.0f, rr.right - 302.0f, rr.top + 28.0f),
+                                  pillFormat_, NexusTheme::C255(250, 198, 72), DWRITE_TEXT_ALIGNMENT_LEADING);
+                        DrawLabel(L"Ожидает подтверждения приёма в приложении",
+                                  D2D1::RectF(rr.left + 24.0f, rr.top + 29.0f, rr.right - 302.0f, rr.bottom - 4.0f),
+                                  subtitleFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_LEADING);
+                        drawSubBtn(WeatherSearchBtnRect(rr), L"Принять", true);
+                        drawSubBtn(WeatherRefreshBtnRect(rr), L"Отклонить", false);
+                    } else if (phoneTransfer_.xferActive) {
+                        int pct = (phoneTransfer_.xferTotal > 0)
+                            ? static_cast<int>(std::min<uint64_t>(100ULL, (phoneTransfer_.xferDone * 100ULL) / phoneTransfer_.xferTotal))
+                            : 0;
+                        wchar_t pb[128]{};
+                        _snwprintf_s(pb, _TRUNCATE, L"%s %s (%d%% · %.1f МБ/с)",
+                                     phoneTransfer_.xferUpload ? L"Отправка:" : L"Приём:",
+                                     phoneTransfer_.xferName.c_str(), pct, phoneTransfer_.xferMbps);
+                        DrawLabel(pb,
+                                  D2D1::RectF(rr.left + 24.0f, rr.top + 6.0f, rr.right - 302.0f, rr.top + 28.0f),
+                                  pillFormat_, NexusTheme::C255(52, 211, 153), DWRITE_TEXT_ALIGNMENT_LEADING);
+                        DrawLabel(L"Потоковая передача без сжатия по Wi-Fi",
+                                  D2D1::RectF(rr.left + 24.0f, rr.top + 29.0f, rr.right - 302.0f, rr.bottom - 4.0f),
+                                  subtitleFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_LEADING);
+                        drawSubBtn(WeatherRefreshBtnRect(rr), L"В папке", false);
+                    } else {
+                        std::wstring st = phoneTransfer_.lastTransferStatus.empty()
+                            ? L"Статус передачи: ожидание файлов"
+                            : phoneTransfer_.lastTransferStatus;
+                        DrawLabel(st.c_str(),
+                                  D2D1::RectF(rr.left + 24.0f, rr.top + 6.0f, rr.right - 302.0f, rr.top + 28.0f),
+                                  pillFormat_, theme_.text, DWRITE_TEXT_ALIGNMENT_LEADING);
+                        DrawLabel(L"Уведомление приходит на Остров, приём и открытие — здесь",
+                                  D2D1::RectF(rr.left + 24.0f, rr.top + 29.0f, rr.right - 302.0f, rr.bottom - 4.0f),
+                                  subtitleFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_LEADING);
+                        if (!phoneTransfer_.lastReceivedFilePath.empty()) {
+                            drawSubBtn(WeatherSearchBtnRect(rr), L"Открыть файл", true);
+                        }
+                        drawSubBtn(WeatherRefreshBtnRect(rr), L"Папка", false);
+                    }
                     break;
                 }
                 }
@@ -3021,6 +3298,187 @@ void NexusUI::DrawDevsUI() {
     DrawLabel(L"Лёгкий 3D Alt+Tab переключатель окон, наборы курсоров и громкость приложений на Панели задач.",
               Rect(card3.left + 26.0f, card3.top + 48.0f, card3.right - 52.0f, 28.0f),
               subtitleFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_LEADING);
+}
+
+void NexusUI::DrawNotifStatsUI() {
+    const D2D1_RECT_F backR = SubBackRect();
+    const bool hovBack = HitTest(backR, hoverX_, hoverY_);
+    DrawGlassCard(backR, 12.0f, hovBack);
+    DrawLabel(L"<  Остров", backR, tabFormat_, hovBack ? theme_.accent : theme_.text);
+
+    std::wstring hdr = L"Статистика уведомлений";
+    if (!notifStats_.dateStr.empty()) hdr += L" · " + notifStats_.dateStr;
+    DrawLabel(hdr.c_str(),
+              Rect(198.0f, 114.0f, 640.0f, 32.0f),
+              titleFormat_, theme_.text, DWRITE_TEXT_ALIGNMENT_LEADING);
+    DrawLabel(L"Кто, когда, откуда писал сегодня · активность дня по часам и источникам",
+              Rect(200.0f, 144.0f, 700.0f, 22.0f),
+              subtitleFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_LEADING);
+
+    // 4 KPI Cards
+    const float gap = 12.0f;
+    const float kpiW = (kContentW - gap * 3.0f) / 4.0f;
+    const float kpiY = 180.0f;
+    const float kpiH = 84.0f;
+    auto drawKpi = [&](int idx, const wchar_t* title, const std::wstring& val, const std::wstring& sub, bool accentVal) {
+        const D2D1_RECT_F rc = Rect(kContentLeft + idx * (kpiW + gap), kpiY, kpiW, kpiH);
+        DrawGlassCard(rc, 14.0f, false, accentVal);
+        DrawLabel(title, Rect(rc.left + 14.0f, rc.top + 10.0f, kpiW - 28.0f, 18.0f),
+                  subtitleFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_LEADING);
+        DrawLabel(val.c_str(), Rect(rc.left + 14.0f, rc.top + 30.0f, kpiW - 28.0f, 26.0f),
+                  tabFormat_, accentVal ? theme_.accent : theme_.text, DWRITE_TEXT_ALIGNMENT_LEADING);
+        DrawLabel(sub.c_str(), Rect(rc.left + 14.0f, rc.top + 56.0f, kpiW - 28.0f, 18.0f),
+                  subtitleFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_LEADING);
+    };
+
+    wchar_t splitBuf[64]{};
+    swprintf_s(splitBuf, L"Телефон: %d · ПК: %d", notifStats_.phoneToday, notifStats_.pcToday);
+    drawKpi(0, L"Всего за день", std::to_wstring(notifStats_.totalToday), splitBuf, true);
+
+    std::wstring topAppName = notifStats_.topApp.empty() ? L"—" : notifStats_.topApp;
+    std::wstring topAppSub = notifStats_.topAppCount > 0 ? (std::to_wstring(notifStats_.topAppCount) + L" сообщ.") : L"Пока нет";
+    drawKpi(1, L"Откуда больше", topAppName, topAppSub, false);
+
+    std::wstring topSnd = notifStats_.topSender.empty() ? L"—" : notifStats_.topSender;
+    std::wstring topSndSub = notifStats_.topSenderCount > 0 ? (std::to_wstring(notifStats_.topSenderCount) + L" раз") : L"Нет данных";
+    drawKpi(2, L"Кто писал чаще", topSnd, topSndSub, false);
+
+    std::wstring peakLbl = L"—";
+    std::wstring peakSub = L"Без пика";
+    if (notifStats_.peakHour >= 0 && notifStats_.peakHourCount > 0) {
+        wchar_t pb[32]{};
+        swprintf_s(pb, L"%02d:00–%02d:59", notifStats_.peakHour, notifStats_.peakHour);
+        peakLbl = pb;
+        peakSub = std::to_wstring(notifStats_.peakHourCount) + L" уведомл.";
+    }
+    drawKpi(3, L"Пик активности", peakLbl, peakSub, false);
+
+    // 2 Analytics Cards: 24h Hourly Histogram + Top Sources
+    const float anaY = 276.0f;
+    const float anaH = 132.0f;
+    const float leftW = kContentW * 0.49f;
+    const float rightW = kContentW - leftW - 12.0f;
+    const D2D1_RECT_F hrCard = Rect(kContentLeft, anaY, leftW, anaH);
+    const D2D1_RECT_F srcCard = Rect(hrCard.right + 12.0f, anaY, rightW, anaH);
+
+    DrawGlassCard(hrCard, 14.0f, false);
+    DrawLabel(L"Активность по часам дня (00–23)",
+              Rect(hrCard.left + 16.0f, hrCard.top + 10.0f, leftW - 32.0f, 20.0f),
+              pillFormat_, theme_.text, DWRITE_TEXT_ALIGNMENT_LEADING);
+    int maxHr = 1;
+    for (int h = 0; h < 24; ++h) maxHr = std::max(maxHr, notifStats_.hourlyCounts[h]);
+    const float plotL = hrCard.left + 16.0f;
+    const float plotR = hrCard.right - 16.0f;
+    const float plotB = hrCard.bottom - 26.0f;
+    const float plotH = 66.0f;
+    const float stepW = (plotR - plotL) / 24.0f;
+    for (int h = 0; h < 24; ++h) {
+        const float bw = std::max(4.0f, stepW - 4.0f);
+        const float bx = plotL + h * stepW + 2.0f;
+        const int cnt = notifStats_.hourlyCounts[h];
+        const float frac = (cnt > 0) ? std::max(0.12f, static_cast<float>(cnt) / static_cast<float>(maxHr)) : 0.05f;
+        const float bh = plotH * frac;
+        D2D1_COLOR_F bc = (cnt <= 0) ? theme_.toggleOff
+                          : (h == notifStats_.peakHour ? theme_.accent : NexusTheme::WithA(theme_.accent, 0.58f));
+        FillRound(D2D1::RectF(bx, plotB - bh, bx + bw, plotB), 2.5f, bc);
+    }
+    DrawLabel(L"00       06       12       18       23",
+              Rect(plotL, plotB + 3.0f, plotR - plotL, 18.0f),
+              subtitleFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+
+    DrawGlassCard(srcCard, 14.0f, false);
+    DrawLabel(L"Откуда больше уведомлений",
+              Rect(srcCard.left + 16.0f, srcCard.top + 10.0f, rightW - 32.0f, 20.0f),
+              pillFormat_, theme_.text, DWRITE_TEXT_ALIGNMENT_LEADING);
+    if (notifStats_.sources.empty()) {
+        DrawLabel(L"Уведомления ещё не приходили за сегодня",
+                  Rect(srcCard.left + 16.0f, srcCard.top + 48.0f, rightW - 32.0f, 32.0f),
+                  subtitleFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+    } else {
+        const int maxSrc = std::max(1, notifStats_.sources[0].count);
+        const int showN = std::min<int>(4, static_cast<int>(notifStats_.sources.size()));
+        for (int i = 0; i < showN; ++i) {
+            const auto& s = notifStats_.sources[i];
+            const float sy = srcCard.top + 36.0f + i * 22.0f;
+            std::wstring lbl = s.app + L" (" + s.origin + L")";
+            DrawLabel(lbl.c_str(), Rect(srcCard.left + 16.0f, sy, 175.0f, 18.0f),
+                      subtitleFormat_, theme_.text, DWRITE_TEXT_ALIGNMENT_LEADING);
+            const float barX = srcCard.left + 196.0f;
+            const float barMaxW = std::max(40.0f, rightW - 252.0f);
+            const float frac = static_cast<float>(s.count) / static_cast<float>(maxSrc);
+            FillRound(Rect(barX, sy + 4.0f, barMaxW, 10.0f), 5.0f, theme_.inputBg);
+            uint32_t hex = s.color ? s.color : 0x38BDF8;
+            D2D1_COLOR_F sc = NexusTheme::C255((hex >> 16) & 0xFF, (hex >> 8) & 0xFF, hex & 0xFF);
+            FillRound(Rect(barX, sy + 4.0f, std::max(8.0f, barMaxW * frac), 10.0f), 5.0f, sc);
+            DrawLabel(std::to_wstring(s.count).c_str(),
+                      Rect(srcCard.right - 52.0f, sy, 36.0f, 18.0f),
+                      subtitleFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        }
+    }
+
+    // Filter Strip
+    wchar_t f0[40]{}, f1[40]{}, f2[40]{};
+    swprintf_s(f0, L"Все (%d)", notifStats_.totalToday);
+    swprintf_s(f1, L"Телефон (%d)", notifStats_.phoneToday);
+    swprintf_s(f2, L"ПК (%d)", notifStats_.pcToday);
+    const wchar_t* fLbls[3] = {f0, f1, f2};
+    for (int i = 0; i < 3; ++i) {
+        const D2D1_RECT_F fr = Rect(kContentLeft + i * 138.0f, 418.0f, 128.0f, 30.0f);
+        const bool active = (notifFilterMode_ == i);
+        const bool hov = HitTest(fr, hoverX_, hoverY_);
+        FillRound(fr, 10.0f, active ? theme_.accent : (hov ? theme_.rowHover : theme_.panel2));
+        StrokeRound(fr, 10.0f, active ? theme_.accent : theme_.border, 1.0f);
+        DrawLabel(fLbls[i], fr, subtitleFormat_, active ? theme_.accentText : theme_.text);
+    }
+    DrawLabel(L"Клик по строке копирует сообщение",
+              Rect(kContentRight - 280.0f, 422.0f, 280.0f, 22.0f),
+              subtitleFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+
+    // Scrollable History List
+    const float listTop = 460.0f;
+    const float listBottom = kViewBottom;
+    std::vector<const NotifStatEntryUi*> visible;
+    for (const auto& e : notifStats_.recent) {
+        if (notifFilterMode_ == 1 && e.origin != L"Телефон") continue;
+        if (notifFilterMode_ == 2 && e.origin != L"ПК") continue;
+        visible.push_back(&e);
+    }
+
+    const D2D1_RECT_F clipR = D2D1::RectF(kContentLeft, listTop, kContentRight, listBottom);
+    renderTarget_->PushAxisAlignedClip(clipR, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+    if (visible.empty()) {
+        DrawGlassCard(Rect(kContentLeft, listTop + 8.0f, kContentW, 86.0f), 14.0f, false);
+        DrawLabel(L"История уведомлений за сегодня пуста — как только придут сообщения с телефона или ПК, они появятся здесь.",
+                  Rect(kContentLeft + 24.0f, listTop + 24.0f, kContentW - 48.0f, 46.0f),
+                  wrapFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_CENTER);
+    } else {
+        for (size_t i = 0; i < visible.size(); ++i) {
+            const float ry = listTop + 4.0f + static_cast<float>(i) * 62.0f - scrollNotifStats_;
+            if (ry + 54.0f < listTop || ry > listBottom) continue;
+            const auto& e = *visible[i];
+            const D2D1_RECT_F rowR = Rect(kContentLeft, ry, kContentW - 10.0f, 54.0f);
+            const bool hov = HitTest(rowR, hoverX_, hoverY_) && hoverY_ >= listTop && hoverY_ <= listBottom;
+            DrawGlassCard(rowR, 12.0f, hov);
+
+            uint32_t hex = e.color ? e.color : 0x38BDF8;
+            D2D1_COLOR_F dotC = NexusTheme::C255((hex >> 16) & 0xFF, (hex >> 8) & 0xFF, hex & 0xFF);
+            FillRound(Rect(rowR.left + 12.0f, rowR.top + 12.0f, 5.0f, 30.0f), 2.5f, dotC);
+
+            std::wstring meta = e.timeStr + L" · " + e.origin + L" · " + e.app;
+            DrawLabel(e.sender.c_str(),
+                      Rect(rowR.left + 26.0f, rowR.top + 6.0f, 500.0f, 22.0f),
+                      pillFormat_, theme_.text, DWRITE_TEXT_ALIGNMENT_LEADING);
+            DrawLabel(meta.c_str(),
+                      Rect(rowR.right - 340.0f, rowR.top + 6.0f, 326.0f, 20.0f),
+                      subtitleFormat_, dotC, DWRITE_TEXT_ALIGNMENT_TRAILING);
+            std::wstring msgShow = e.body.empty() ? L"(без текста)" : e.body;
+            DrawLabel(msgShow.c_str(),
+                      Rect(rowR.left + 26.0f, rowR.top + 28.0f, rowR.right - rowR.left - 42.0f, 20.0f),
+                      subtitleFormat_, theme_.muted, DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+    }
+    renderTarget_->PopAxisAlignedClip();
+    DrawScrollbar(listTop, listBottom, MaxScrollForNotifStats(), scrollNotifStats_);
 }
 
 void NexusUI::DrawMemoryUI() {
@@ -3381,6 +3839,15 @@ void NexusUI::OnPaint() {
         }
         drawBottomBtn(MemoryClearBtnRect(), L"Очистить память", true);
         drawBottomBtn(SubFooterBackRect(), L"Назад", false);
+    } else if (currentPage_ == AppPage::NotifStats) {
+        DrawNotifStatsUI();
+        drawFooterStrip();
+        if (!statusText_.empty()) {
+            DrawLabel(statusText_.c_str(), Rect(262.0f, kFooterButtonY, 440.0f, kFooterButtonHeight),
+                      subtitleFormat_, theme_.accent, DWRITE_TEXT_ALIGNMENT_LEADING);
+        }
+        drawBottomBtn(MemoryClearBtnRect(), L"Очистить историю", false);
+        drawBottomBtn(SubFooterBackRect(), L"Назад", true);
     } else if (currentPage_ == AppPage::TaskbarEditor) {
         DrawTaskbarEditorUI();
         drawFooterStrip();
@@ -3573,6 +4040,54 @@ void NexusUI::OnMouseClick(int x, int y) {
         }
         return;
     }
+    if (currentPage_ == AppPage::NotifStats) {
+        if (HitTest(SubBackRect(), px, py) || HitTest(SubFooterBackRect(), px, py)) {
+            SetActiveTab(2);
+            return;
+        }
+        if (HitTest(MemoryClearBtnRect(), px, py)) {
+            emit(ActionId::ClearNotifStatsNow);
+            return;
+        }
+        for (int i = 0; i < 3; ++i) {
+            if (HitTest(Rect(kContentLeft + i * 138.0f, 418.0f, 128.0f, 30.0f), px, py)) {
+                notifFilterMode_ = i;
+                scrollNotifStats_ = 0.0f;
+                scrollNotifStatsTarget_ = 0.0f;
+                Repaint();
+                return;
+            }
+        }
+        if (py >= 460.0f && py <= kViewBottom && px >= kContentLeft && px <= kContentRight) {
+            int visIdx = 0;
+            for (const auto& e : notifStats_.recent) {
+                if (notifFilterMode_ == 1 && e.origin != L"Телефон") continue;
+                if (notifFilterMode_ == 2 && e.origin != L"ПК") continue;
+                const float ry = 464.0f + static_cast<float>(visIdx) * 62.0f - scrollNotifStats_;
+                if (HitTest(Rect(kContentLeft, ry, kContentW - 10.0f, 54.0f), px, py)) {
+                    std::wstring clip = e.sender + L" (" + e.app + L"): " + e.body;
+                    if (OpenClipboard(hwnd_)) {
+                        EmptyClipboard();
+                        SIZE_T bytes = (clip.size() + 1) * sizeof(wchar_t);
+                        if (HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+                            if (void* p = GlobalLock(hg)) {
+                                memcpy(p, clip.c_str(), bytes);
+                                GlobalUnlock(hg);
+                                SetClipboardData(CF_UNICODETEXT, hg);
+                            } else {
+                                GlobalFree(hg);
+                            }
+                        }
+                        CloseClipboard();
+                        SetStatusText(L"Текст уведомления скопирован ✓", dirty_);
+                    }
+                    return;
+                }
+                ++visIdx;
+            }
+        }
+        return;
+    }
     if (currentPage_ == AppPage::TaskbarEditor) {
         if (HitTest(SubBackRect(), px, py) || HitTest(SubFooterBackRect(), px, py)) {
             SetActiveTab(1);
@@ -3741,6 +4256,21 @@ void NexusUI::OnMouseClick(int x, int y) {
             }
         }
     } else if (activeTab_ == 2) {
+        const D2D1_RECT_F prevR = IslandPreviewCardRect(scrollMain_);
+        if (HitTest(IslandPreviewHideBtnRect(prevR), px, py)) {
+            emit(ActionId::ToggleIslandVisibilityNow);
+            Repaint();
+            return;
+        }
+        if (HitTest(IslandPreviewLineBtnRect(prevR), px, py)) {
+            emit(ActionId::ToggleIslandLineNow);
+            Repaint();
+            return;
+        }
+        if (HitTest(IslandPreviewStatsBtnRect(prevR), px, py)) {
+            emit(ActionId::OpenNotifStatsPage);
+            return;
+        }
         const D2D1_RECT_F cityBar = IslandCityBarRect(scrollMain_);
         const D2D1_RECT_F cin = IslandCityInputRect(cityBar);
         if (HitTest(IslandCitySearchBtnRect(cityBar), px, py)) {
@@ -3896,9 +4426,6 @@ void NexusUI::OnMouseClick(int x, int y) {
                         if (_wcsicmp(kTaskbarStyles[i].key, data_.taskbarStyle.c_str()) == 0) { idx = i; break; }
                     }
                     data_.taskbarStyle = kTaskbarStyles[(idx + 1) % kTaskbarStyleCount].key;
-                    if (data_.taskbarStyle == L"docklike" || data_.taskbarStyle == L"tiles" || data_.taskbarStyle == L"bubbles") {
-                        data_.taskbarDynamic = false;
-                    }
                 } else if (r == 2) {
                     data_.taskbarDynamic = !data_.taskbarDynamic;
                 } else if (r == 3) {
@@ -3937,6 +4464,7 @@ void NexusUI::OnMouseClick(int x, int y) {
                 else if (r == 1) data_.islandShowMode = (data_.islandShowMode + 1) % 3;
                 else if (r == 3) data_.islandHotkey = !data_.islandHotkey;
                 else if (r == 4) data_.islandInGames = !data_.islandInGames;
+                else if (r == 5) data_.islandBrowserLine = !data_.islandBrowserLine;
                 emit(ActionId::ApplyIslandNow);
                 animating_ = true; MarkDirty(); Repaint(); return;
             }
@@ -3950,6 +4478,7 @@ void NexusUI::OnMouseClick(int x, int y) {
                 animating_ = true; MarkDirty(); Repaint(); return;
             }
             if (ap.id == 6) {
+                if (r == 14) { emit(ActionId::OpenNotifStatsPage); return; }
                 switch (r) {
                 case 0: data_.islandMusic = !data_.islandMusic; break;
                 case 1: data_.islandVolume = !data_.islandVolume; break;
@@ -4133,6 +4662,51 @@ void NexusUI::OnMouseClick(int x, int y) {
                 }
                 return;
             }
+            if (ap.id == 15) {
+                if (r == 0) {
+                    data_.phoneAutoAcceptFiles = !data_.phoneAutoAcceptFiles;
+                    emit(ActionId::ApplyPhoneFileSettingsNow);
+                    animating_ = true; MarkDirty(); Repaint();
+                } else if (r == 1) {
+                    if (HitTest(WeatherSearchBtnRect(rr), px, py)) emit(ActionId::BrowsePhoneReceiveDirNow);
+                    else if (HitTest(WeatherRefreshBtnRect(rr), px, py)) emit(ActionId::OpenPhoneReceiveDirNow);
+                } else if (r == 2) {
+                    if (HitTest(WeatherSearchBtnRect(rr), px, py)) emit(ActionId::CopyPhoneReceivedTextNow);
+                    else if (HitTest(WeatherRefreshBtnRect(rr), px, py)) emit(ActionId::SendClipboardTextToPhoneNow);
+                } else if (r == 3) {
+                    const D2D1_RECT_F inR = PhoneSendMsgInputRect(rr);
+                    if (!data_.phoneSendText.empty() && HitTest(InputClearRect(inR), px, py)) {
+                        data_.phoneSendText.clear();
+                        focusedInput_ = 4;
+                        inputAllSelected_ = false;
+                        Repaint();
+                        return;
+                    }
+                    if (HitTest(PhoneSendMsgBtnRect(rr), px, py)) {
+                        focusedInput_ = -1;
+                        emit(ActionId::SendCustomTextToPhoneNow);
+                        Repaint();
+                        return;
+                    }
+                    focusedInput_ = 4;
+                    inputAllSelected_ = false;
+                    Repaint();
+                } else if (r == 4) {
+                    emit(ActionId::SendFileToPhoneNow);
+                } else if (r == 5) {
+                    if (phoneTransfer_.hasPendingOffer) {
+                        if (HitTest(WeatherSearchBtnRect(rr), px, py)) emit(ActionId::AcceptPhoneFileNow);
+                        else if (HitTest(WeatherRefreshBtnRect(rr), px, py)) emit(ActionId::RejectPhoneFileNow);
+                    } else {
+                        if (!phoneTransfer_.lastReceivedFilePath.empty() && HitTest(WeatherSearchBtnRect(rr), px, py)) {
+                            emit(ActionId::OpenLastReceivedFileNow);
+                        } else if (HitTest(WeatherRefreshBtnRect(rr), px, py)) {
+                            emit(ActionId::OpenPhoneReceiveDirNow);
+                        }
+                    }
+                }
+                return;
+            }
             if (ap.id == 13) {
                 if (r == 0) {
                     data_.glassUiBackdrop = !data_.glassUiBackdrop;
@@ -4299,6 +4873,15 @@ void NexusUI::OnMouseWheel(int delta) {
         Repaint();
         return;
     }
+    if (currentPage_ == AppPage::NotifStats) {
+        const float maxScroll = MaxScrollForNotifStats();
+        if (maxScroll <= 0.0f) return;
+        scrollNotifStatsTarget_ = std::clamp(scrollNotifStatsTarget_ - wheelDelta, 0.0f, maxScroll);
+        scrollNotifStats_ = std::clamp(scrollNotifStats_ + (scrollNotifStatsTarget_ - scrollNotifStats_) * 0.38f, 0.0f, maxScroll);
+        animating_ = true;
+        Repaint();
+        return;
+    }
     if (currentPage_ == AppPage::Settings) {
         const float maxScroll = MaxScrollForTab(activeTab_);
         if (maxScroll <= 0.0f) return;
@@ -4343,7 +4926,9 @@ bool NexusUI::OnChar(wchar_t ch) {
                 const wchar_t* clip = static_cast<const wchar_t*>(GlobalLock(hData));
                 if (clip) {
                     for (const wchar_t* p = clip; *p; ++p) {
-                        if (*p >= 32 && *p != 127) target->push_back(*p);
+                        if ((*p >= 32 && *p != 127) || (focusedInput_ == 4 && (*p == L'\n' || *p == L'\t'))) {
+                            target->push_back(*p);
+                        }
                     }
                     GlobalUnlock(hData);
                     MarkDirty();
@@ -4419,6 +5004,8 @@ bool NexusUI::OnKeyDown(WPARAM vk) {
             actionCallback_(ActionId::SearchWeatherCityNow);
         } else if (vk == VK_RETURN && focusedInput_ == 3 && actionCallback_) {
             actionCallback_(ActionId::PairPhoneNow);
+        } else if (vk == VK_RETURN && focusedInput_ == 4 && actionCallback_) {
+            actionCallback_(ActionId::SendCustomTextToPhoneNow);
         }
         focusedInput_ = -1;
         inputAllSelected_ = false;

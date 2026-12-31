@@ -8924,6 +8924,7 @@ LRESULT CALLBACK ControlProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
             HMENU menu = CreatePopupMenu();
             if (menu) {
                 AppendMenuW(menu, MF_STRING, 1001, L"Открыть настройки");
+                AppendMenuW(menu, MF_STRING, 1005, IsDynamicIslandManuallyHidden() ? L"Показать Динамический остров" : L"Скрыть Динамический остров");
                 AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
                 AppendMenuW(menu, MF_STRING, 1002, L"Разложить ярлыки по папкам");
                 AppendMenuW(menu, MF_STRING, 1003, L"Вернуть ярлыки на стол (Ctrl+Alt+Shift+R)");
@@ -8935,6 +8936,8 @@ LRESULT CALLBACK ControlProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
                 if (cmd == 1001) {
                     ::ShowOnboardingIfNeeded();
                     ShowSettingsWindow(g_module, hwnd);
+                } else if (cmd == 1005) {
+                    ToggleDynamicIslandVisibility();
                 } else if (cmd == 1002) {
                     int n = OrganizeDesktopFoldersNow();
                     FestiveConfig fc = GetFestiveConfigSnapshot();
